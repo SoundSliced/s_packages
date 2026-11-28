@@ -34,9 +34,16 @@ class SMaintenanceButton extends StatelessWidget {
 
   void _handleTap(BuildContext context) {
     if (showConfirmation) {
-      showDialog<bool>(
+      final String id =
+          'smaintenance_confirm_${DateTime.now().microsecondsSinceEpoch}';
+      Modal.show(
         context: context,
-        builder: (ctx) => AlertDialog(
+        id: id,
+        modalType: ModalType.dialog,
+        isDismissable: true,
+        blockBackgroundInteraction: true,
+        barrierColor: Colors.black54,
+        builder: ([_]) => AlertDialog(
           title: const Text('Confirm'),
           content: Text(
             confirmationMessage ??
@@ -46,20 +53,19 @@ class SMaintenanceButton extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
+              onPressed: () => Modal.dismissById(id),
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
+              onPressed: () {
+                Modal.dismissById(id);
+                onTap?.call();
+              },
               child: const Text('Confirm'),
             ),
           ],
         ),
-      ).then((confirmed) {
-        if (confirmed == true) {
-          onTap?.call();
-        }
-      });
+      );
     } else {
       onTap?.call();
     }

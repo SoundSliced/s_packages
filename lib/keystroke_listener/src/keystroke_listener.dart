@@ -268,15 +268,10 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
 
     if (widget.enableVisualDebug) {
       // Show snackbar with pressed key (best-effort, no crash if no Scaffold).
-      try {
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(content: Text('Pressed: ${event.logicalKey.keyLabel}')),
-          );
-      } catch (_) {
-        // No Scaffold available — visual debug is best-effort only.
-      }
+      Modal.showSnackbar(
+        context: context,
+        text: 'Pressed: ${event.logicalKey.keyLabel}',
+      );
     }
 
     widget.onKeyEvent?.call(event);

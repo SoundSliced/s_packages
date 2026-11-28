@@ -335,7 +335,13 @@ class _SDropdownState extends State<SDropdown> {
   String? _initialSelection;
   bool _isExpanded = false;
   final LayerLink _layerLink = LayerLink();
-  OverlayEntry? _overlayEntry;
+  // The menu is registered with OverlayInterleaveManager (not a bare
+  // OverlayEntry) so it stacks with modoverlay layers instead of under them.
+  static int _menuLayerCounter = 0;
+  final String _menuLayerId = 'sdropdown-menu-${++_menuLayerCounter}';
+  bool _isMenuOpen = false;
+  int _menuActivationOrder = 0;
+  Size _menuButtonSize = Size.zero;
 
   IndexedScrollController? _itemsScrollController;
   int? _scrollTargetIndex;
@@ -390,15 +396,15 @@ class _SDropdownState extends State<SDropdown> {
   }
 
   void _scheduleOverlayRebuild() {
-    if (_overlayEntry == null) {
+    if (!_isMenuOpen) {
       return;
     }
 
     void mark() {
-      if (_overlayEntry == null) {
+      if (!_isMenuOpen) {
         return;
       }
-      _overlayEntry!.markNeedsBuild();
+      _registerMenuLayer();
     }
 
     if (_canMutateStateNow) {
@@ -524,8 +530,10 @@ class _SDropdownState extends State<SDropdown> {
   void dispose() {
     widget.controller?._detach(this);
 
-    _overlayEntry?.remove();
-    _overlayEntry = null;
+    if (_isMenuOpen) {
+      _isMenuOpen = false;
+      OverlayInterleaveManager.unregisterLayer(_menuLayerId);
+    }
 
     _internalFocusNode?.dispose();
 
@@ -727,7 +735,7 @@ class _SDropdownState extends State<SDropdown> {
   }
 
   void _showOverlay() {
-    if (_overlayEntry != null || !mounted) {
+    if (_isMenuOpen || !mounted) {
       return;
     }
 
@@ -767,9 +775,10 @@ class _SDropdownState extends State<SDropdown> {
       _scrollTargetIndex = initialHighlight;
     });
 
-    _overlayEntry = OverlayEntry(builder: (context) => _buildOverlay(size));
-
-    overlayState.insert(_overlayEntry!);
+    _isMenuOpen = true;
+    _menuButtonSize = size;
+    _menuActivationOrder = OverlayActivationOrder.next();
+    _registerMenuLayer();
 
     // Ensure scroll happens after the list is built and controller is attached
     if (initialHighlight != null) {
@@ -784,8 +793,18 @@ class _SDropdownState extends State<SDropdown> {
     }
   }
 
+  void _registerMenuLayer() {
+    OverlayInterleaveManager.registerLayer(
+      id: _menuLayerId,
+      activationOrder: _menuActivationOrder,
+      stackLevel: 0,
+      context: context,
+      builder: () => _buildOverlay(_menuButtonSize),
+    );
+  }
+
   Future<void> _removeOverlay() async {
-    if (_overlayEntry == null) {
+    if (!_isMenuOpen) {
       return;
     }
 
@@ -798,8 +817,8 @@ class _SDropdownState extends State<SDropdown> {
       await Future.delayed(const Duration(milliseconds: 200));
     }
 
-    _overlayEntry?.remove();
-    _overlayEntry = null;
+    _isMenuOpen = false;
+    OverlayInterleaveManager.unregisterLayer(_menuLayerId);
 
     if (mounted) {
       _setStateSafely(() {

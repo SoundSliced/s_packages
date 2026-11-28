@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:s_packages/s_modoverlay/s_modoverlay.dart';
 
 /// A widget that displays an error message with customizable styles.
 ///
@@ -110,11 +111,10 @@ class _SErrorWidgetState extends State<SErrorWidget> {
       buffer.writeln(widget.stackTrace);
     }
     Clipboard.setData(ClipboardData(text: buffer.toString()));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Error details copied to clipboard'),
-        duration: Duration(seconds: 2),
-      ),
+    Modal.showSnackbar(
+      context: context,
+      text: 'Error details copied to clipboard',
+      duration: const Duration(seconds: 2),
     );
   }
 

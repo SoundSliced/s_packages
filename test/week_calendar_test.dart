@@ -35,6 +35,15 @@ class _FixedClockCalendar extends WeekCalendar {
   DateTime get currentDateTime => now;
 }
 
+class _CountingObserver extends NavigatorObserver {
+  int pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushes++;
+  }
+}
+
 Future<void> _pumpCalendar(
   WidgetTester tester, {
   Weekday? startingDay,
@@ -43,10 +52,13 @@ Future<void> _pumpCalendar(
   DateTime? minDate,
   DateTime? maxDate,
   bool showMonthHeader = false,
+  List<NavigatorObserver> observers = const [],
   required ValueChanged<DateTime> onDateSelected,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      navigatorObservers: observers,
+      builder: (context, child) => Modal.appBuilder(context, child!),
       home: Scaffold(
         body: _FixedClockCalendar(
           now: _AstEvening(),
@@ -173,6 +185,37 @@ void main() {
     expect((lastDate.year, lastDate.month, lastDate.day), (2026, 10, 27));
     await tester.tap(find.text('CANCEL'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('header date picker is a Modal and picking a day selects it', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 0.7;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final selected = <DateTime>[];
+    final observer = _CountingObserver();
+    await _pumpCalendar(
+      tester,
+      showMonthHeader: true,
+      observers: [observer],
+      onDateSelected: selected.add,
+    );
+    final int pushesBefore = observer.pushes;
+
+    await tester.tap(find.textContaining('October', findRichText: true));
+    await tester.pumpAndSettle();
+    final Finder picker = find.byType(CalendarDatePicker2WithActionButtons);
+    expect(picker, findsOneWidget);
+
+    await tester.tap(find.descendant(of: picker, matching: find.text('20')));
+    await tester.pump();
+    await tester.tap(find.descendant(of: picker, matching: find.text('OK')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CalendarDatePicker2WithActionButtons), findsNothing);
+    expect(selected.single.month, 10);
+    expect(selected.single.day, 20);
+    expect(observer.pushes, pushesBefore);
   });
 
   testWidgets('Today button is hidden when UTC today is already selected', (

@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:s_packages/s_modoverlay/s_modoverlay.dart';
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter/webview_flutter.dart' as webview_flutter;
 
@@ -340,10 +341,7 @@ Page resource error:
             'Toaster',
             onMessageReceived: (webview_flutter.JavaScriptMessage message) {
               onJavaScriptMessage?.call(message.message);
-              final messenger = ScaffoldMessenger.maybeOf(context);
-              if (messenger == null) return;
-              messenger.hideCurrentSnackBar();
-              messenger.showSnackBar(SnackBar(content: Text(message.message)));
+              Modal.showSnackbar(context: context, text: message.message);
             },
           );
         }

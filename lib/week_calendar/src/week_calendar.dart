@@ -576,6 +576,62 @@ class _WeekCalendarState extends State<WeekCalendar> {
   }
 
   /// Handles date selection logic and month transitions
+  /// Shows the header date picker as a Modal dialog so it stacks with other
+  /// modoverlay layers. Same picker config and dialog frame as before.
+  void _showHeaderDatePicker() {
+    final String id =
+        'week_calendar_date_picker_${DateTime.now().microsecondsSinceEpoch}';
+    List<DateTime?> picked = <DateTime?>[];
+
+    Modal.show(
+      context: context,
+      id: id,
+      modalType: ModalType.dialog,
+      isDismissable: true,
+      blockBackgroundInteraction: true,
+      barrierColor: Colors.black54,
+      builder: ([_]) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(
+          horizontal: 16.0,
+          vertical: 24.0,
+        ),
+        backgroundColor: Theme.of(context).canvasColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: 325,
+          // Same height the calendar_date_picker2 dialog renders with
+          // (max(400, 410) when dayMaxWidth is unset).
+          height: 410,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CalendarDatePicker2WithActionButtons(
+                value: [widget.selectedDate],
+                config: CalendarDatePicker2WithActionButtonsConfig(
+                  calendarType: CalendarDatePicker2Type.single,
+                  selectedDayHighlightColor:
+                      widget.calendarStyle.activeDayColor,
+                  firstDate: DateTime(2000),
+                  lastDate: widget.isUtc ? _today() : DateTime.now(),
+                  currentDate: widget.selectedDate,
+                ),
+                onValueChanged: (values) => picked = values,
+                onOkTapped: () {
+                  Modal.dismissById(id);
+                  if (picked.isNotEmpty && picked.first != null) {
+                    _handleDaySelection(picked.first!);
+                  }
+                },
+                onCancelTapped: () => Modal.dismissById(id),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _handleDaySelection(DateTime day) {
     if (_isDayDisabled(day)) return;
     widget.onDateSelected(day);
@@ -678,34 +734,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                               widget.onHeaderDateTapped?.call(pos);
 
                               if (widget.showCalendarPopupOnHeaderTap) {
-                                final selectedDates =
-                                    await showCalendarDatePicker2Dialog(
-                                      context: context,
-                                      config:
-                                          CalendarDatePicker2WithActionButtonsConfig(
-                                            calendarType:
-                                                CalendarDatePicker2Type.single,
-                                            selectedDayHighlightColor: widget
-                                                .calendarStyle
-                                                .activeDayColor,
-                                            firstDate: DateTime(2000),
-                                            lastDate: widget.isUtc
-                                                ? _today()
-                                                : DateTime.now(),
-                                            currentDate: widget.selectedDate,
-                                          ),
-                                      dialogSize: const Size(325, 400),
-                                      value: [widget.selectedDate],
-                                      borderRadius: BorderRadius.circular(15),
-                                    );
-
-                                if (selectedDates != null &&
-                                    selectedDates.isNotEmpty) {
-                                  final selectedDate = selectedDates.first;
-                                  if (selectedDate != null) {
-                                    _handleDaySelection(selectedDate);
-                                  }
-                                }
+                                _showHeaderDatePicker();
                               }
                             },
                             child: Padding(

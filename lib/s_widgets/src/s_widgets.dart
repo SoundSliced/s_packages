@@ -337,14 +337,16 @@ extension ShowSnackBar on BuildContext {
       // Verify the context is still mounted and valid
       if (!mounted) return;
 
-      try {
-        ScaffoldMessenger.of(this).showSnackBar(
-          SnackBar(content: Text(message), backgroundColor: backgroundColor),
-        );
-      } catch (e) {
-        // If ScaffoldMessenger is not available, silently fail
-        debugPrint('Warning: Could not show snackbar - $e');
-      }
+      Modal.showSnackbar(
+        context: this,
+        text: message,
+        backgroundColor: backgroundColor,
+        textColor:
+            ThemeData.estimateBrightnessForColor(backgroundColor) ==
+                Brightness.light
+            ? Colors.black87
+            : Colors.white,
+      );
     });
   }
 
