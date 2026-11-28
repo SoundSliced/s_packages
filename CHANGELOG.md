@@ -1,3 +1,12 @@
+## 8.0.2
+
+### Fixes
+
+- The `WeekCalendar` header date picker opens as a `Modal` dialog instead of a Flutter route, so it stacks above an open modoverlay popup. Picking a day selects it; Cancel and a tap outside close it.
+- `SMaintenanceButton`'s confirmation is a `Modal` dialog instead of a Flutter route. Confirm runs `onTap`; Cancel does not.
+- `SDropdown` registers its menu with `OverlayInterleaveManager` instead of inserting a bare `OverlayEntry`. A menu opened inside a modoverlay dialog or pop could end up under a later modoverlay layer, and a snackbar shown while it was open threw Flutter's "LeaderLayer anchor must come before FollowerLayer" assertion. The public API is unchanged.
+- Snackbars are shown with `Modal.showSnackbar` instead of `ScaffoldMessenger`: the `BuildContext.showSnackBar` / `showErrorSnackBar` extension, `SErrorWidget`'s copy action, `KeystrokeListener`'s visual debug, and the web `SWebView` JavaScript `Toaster` channel. These need `Modal.appBuilder` in the app's `MaterialApp.builder`, as the dialogs above do; without it they do not show.
+
 ## 8.0.1
 
 ### Fixes
