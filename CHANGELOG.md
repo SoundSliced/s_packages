@@ -1,3 +1,9 @@
+## 8.0.1
+
+### Fixes
+
+- `Glow2` no longer mutates a path after drawing it. On the skwasm web renderer (Chromium builds of Flutter web with WASM) this freed the path's native object while it was still in use, which corrupted renderer memory and froze the page when `glowCount` was 2 or more. The glow now draws a copy of the path each time; the look is unchanged.
+
 ## 8.0.0
 
 ### Breaking changes

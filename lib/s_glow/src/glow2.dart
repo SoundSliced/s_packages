@@ -325,7 +325,7 @@ class _Glow2Painter extends CustomPainter {
       }
 
       _addGlowPath(currentRect);
-      canvas.drawPath(_glowPath, paint);
+      canvas.drawPath(Path.from(_glowPath), paint);
     }
   }
 
