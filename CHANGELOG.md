@@ -1,3 +1,9 @@
+## 8.0.3
+
+### Fixes
+
+- `PopThis` toasts and popups, `BubbleLabel` (background and bubble), the `SContextMenu` menu, and the keyboard "Done" accessory (`KeyboardOverlay`) register their layers with `OverlayInterleaveManager` instead of inserting bare `OverlayEntry`s into the root overlay. They are ordered with modoverlay layers, so they can no longer be drawn underneath them. The public API is unchanged.
+
 ## 8.0.2
 
 ### Fixes

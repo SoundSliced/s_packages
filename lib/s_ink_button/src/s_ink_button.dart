@@ -42,7 +42,7 @@ import 'package:s_packages/s_packages.dart';
 ///   hoverAndSplashBorderRadius: BorderRadius.circular(16),
 ///   hapticFeedbackType: HapticFeedbackType.mediumImpact,
 ///   onTap: (position) => handleTap(),
-///   onLongPressStart: (details) => showMenu(),
+///   onLongPressStart: (details) => openOptions(details.globalPosition), // e.g. SContextMenu or PopOverlay
 ///   tooltipMessage: 'Long press for options',
 ///   child: MyCustomButton(),
 /// )

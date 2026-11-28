@@ -377,15 +377,18 @@ final _bubbleLabelIsActiveAnimationController = RM.inject<bool?>(
   autoDisposeWhenNotUsed: true,
 );
 
-final _bubbleLabelBackgroundOverlayEntryController = RM.inject<OverlayEntry?>(
+// Ids of the background and bubble layers registered with OverlayInterleaveManager.
+final _bubbleLabelBackgroundLayerIdController = RM.inject<String?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );
 
-final _bubbleLabelBubbleEntryController = RM.inject<OverlayEntry?>(
+final _bubbleLabelBubbleLayerIdController = RM.inject<String?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );
+
+int _bubbleLabelLayerCounter = 0;
 
 /// Stores the RenderBox of the Overlay for coordinate conversion.
 /// This is needed to handle transforms in the ancestor widget tree.
@@ -811,7 +814,7 @@ class BubbleLabel {
     BubbleLabel.controller.update<BubbleLabelContent?>((state) => content);
 
     // Insert entries using the pre-resolved overlay
-    _insertOverlayEntries(content, overlay);
+    _insertOverlayEntries(content);
   }
 
   //-------------------------------------------------------------//
@@ -925,13 +928,18 @@ class BubbleLabel {
   }
 
   /// Inserts the background overlay and bubble entries into the Overlay.
-  static void _insertOverlayEntries(
-    BubbleLabelContent content,
-    OverlayState overlay,
-  ) {
-    // Create background overlay entry
-    final backgroundEntry = OverlayEntry(
-      builder: (context) => OnBuilder(
+  static void _insertOverlayEntries(BubbleLabelContent content) {
+    final layerSeq = ++_bubbleLabelLayerCounter;
+    final backgroundLayerId = 'bubble_label_background_$layerSeq';
+    final bubbleLayerId = 'bubble_label_bubble_$layerSeq';
+
+    // Background is registered first, so its activation order is lower and
+    // the bubble stays above it.
+    OverlayInterleaveManager.registerLayer(
+      id: backgroundLayerId,
+      activationOrder: OverlayActivationOrder.next(),
+      stackLevel: PopOverlayStackLevels.overlay,
+      builder: () => OnBuilder(
         listenToMany: [
           BubbleLabel._animationController,
           BubbleLabel.controller,
@@ -943,9 +951,11 @@ class BubbleLabel {
       ),
     );
 
-    // Create bubble entry
-    final bubbleEntry = OverlayEntry(
-      builder: (context) => Stack(
+    OverlayInterleaveManager.registerLayer(
+      id: bubbleLayerId,
+      activationOrder: OverlayActivationOrder.next(),
+      stackLevel: PopOverlayStackLevels.overlay,
+      builder: () => Stack(
         clipBehavior: Clip.none,
         children: [
           OnBuilder(
@@ -973,32 +983,28 @@ class BubbleLabel {
       ),
     );
 
-    // Store references
-    _bubbleLabelBackgroundOverlayEntryController.state = backgroundEntry;
-    _bubbleLabelBubbleEntryController.state = bubbleEntry;
-
-    // Insert into overlay
-    overlay.insert(backgroundEntry);
-    overlay.insert(bubbleEntry);
+    // Store the layer ids so they can be unregistered
+    _bubbleLabelBackgroundLayerIdController.state = backgroundLayerId;
+    _bubbleLabelBubbleLayerIdController.state = bubbleLayerId;
   }
 
   //-------------------------------------------------------------//
 
   /// Removes the overlay entries from the Overlay.
   static void _removeOverlayEntries() {
-    final backgroundEntry = _bubbleLabelBackgroundOverlayEntryController.state;
-    final bubbleEntry = _bubbleLabelBubbleEntryController.state;
+    final backgroundLayerId = _bubbleLabelBackgroundLayerIdController.state;
+    final bubbleLayerId = _bubbleLabelBubbleLayerIdController.state;
 
-    if (backgroundEntry != null && backgroundEntry.mounted) {
-      backgroundEntry.remove();
+    if (backgroundLayerId != null) {
+      OverlayInterleaveManager.unregisterLayer(backgroundLayerId);
     }
 
-    if (bubbleEntry != null && bubbleEntry.mounted) {
-      bubbleEntry.remove();
+    if (bubbleLayerId != null) {
+      OverlayInterleaveManager.unregisterLayer(bubbleLayerId);
     }
 
-    _bubbleLabelBackgroundOverlayEntryController.state = null;
-    _bubbleLabelBubbleEntryController.state = null;
+    _bubbleLabelBackgroundLayerIdController.state = null;
+    _bubbleLabelBubbleLayerIdController.state = null;
   }
 
   //-------------------------------------------------------------//

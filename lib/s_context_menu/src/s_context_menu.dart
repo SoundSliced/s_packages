@@ -168,7 +168,7 @@ class SContextMenu extends StatefulWidget {
 
   /// Returns true if there is a currently tracked "active" menu (the most recently opened
   /// menu in single-instance mode, or the last one opened in multi-open mode).
-  static bool get hasOpenMenu => _activeMenuState?._menuOverlayEntry != null;
+  static bool get hasOpenMenu => _activeMenuState?._menuOpen ?? false;
 
   /// Closes only the currently active menu (if any). In multi-open mode other menus stay.
   static void closeOpenMenu() => _activeMenuState?._hide();
@@ -215,9 +215,17 @@ class _GestureState {
   }
 }
 
+int _sContextMenuLayerCounter = 0;
+
 class _SContextMenuState extends State<SContextMenu>
     with WidgetsBindingObserver {
-  OverlayEntry? _menuOverlayEntry;
+  // This menu's layer in OverlayInterleaveManager. `_menuOpen` tracks whether
+  // the layer is shown.
+  late final String _menuLayerId =
+      's_context_menu_${++_sContextMenuLayerCounter}';
+  bool _menuOpen = false;
+  int _menuActivationOrder = 0;
+  Widget Function()? _menuLayerBuilder;
   bool _animationForward = false;
   bool _isReverseHiding = false;
   DateTime? _lastShowTime;
@@ -367,148 +375,147 @@ class _SContextMenuState extends State<SContextMenu>
     final overlayBox = overlay.context.findRenderObject() as RenderBox;
     final overlaySize = overlayBox.size;
 
-    _menuOverlayEntry = OverlayEntry(
-      maintainState: true,
-      builder: (ctx) {
-        // Build buttons inside the builder so they update on markNeedsBuild()
-        final rawButtons = widget.buttons.isEmpty
-            ? [_defaultButton]
-            : widget.buttons;
-        final theme = widget.theme ?? const SContextMenuTheme();
-        final showArrow = widget.showArrow ?? theme.showArrow;
-        final baseStyle =
-            Theme.of(context).textTheme.labelLarge ?? const TextStyle();
-        final textStyle = baseStyle.copyWith(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-        );
-        final targetWidth = SContextMenuControllers.computeTargetWidth(
-          rawButtons,
-          textStyle,
-          overlaySize.width,
-        );
-        final int buttonLen = rawButtons.length;
+    _menuLayerBuilder = () {
+      // Build buttons inside the builder so they update on markNeedsBuild()
+      final rawButtons = widget.buttons.isEmpty
+          ? [_defaultButton]
+          : widget.buttons;
+      final theme = widget.theme ?? const SContextMenuTheme();
+      final showArrow = widget.showArrow ?? theme.showArrow;
+      final baseStyle =
+          Theme.of(context).textTheme.labelLarge ?? const TextStyle();
+      final textStyle = baseStyle.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      );
+      final targetWidth = SContextMenuControllers.computeTargetWidth(
+        rawButtons,
+        textStyle,
+        overlaySize.width,
+      );
+      final int buttonLen = rawButtons.length;
 
-        // Build activator list so keyboard navigation can trigger them by index.
-        final List<VoidCallback> activators = [];
-        final List<Widget> buttonWidgets = List.generate(buttonLen, (i) {
-          final item = rawButtons[i];
-          void activator() {
-            item.onPressed();
-            widget.onButtonPressed?.call(item.label);
-            if (!item.keepMenuOpen) {
-              _hide(reason: _DismissReason.action);
-            }
+      // Build activator list so keyboard navigation can trigger them by index.
+      final List<VoidCallback> activators = [];
+      final List<Widget> buttonWidgets = List.generate(buttonLen, (i) {
+        final item = rawButtons[i];
+        void activator() {
+          item.onPressed();
+          widget.onButtonPressed?.call(item.label);
+          if (!item.keepMenuOpen) {
+            _hide(reason: _DismissReason.action);
           }
+        }
 
-          activators.add(activator);
-          return _ToolbarIconTextButton(
-            icon: item.icon ?? Icons.circle,
-            label: item.label,
-            onPressed: activator,
-            semanticsLabel: item.semanticsLabel,
-            destructive: item.destructive,
-            expand: true,
-            itemIndex: i,
-            menuTheme: theme,
-            disabled: item.disabled,
-            shortcutHint: item.shortcutHint,
-          );
-        });
+        activators.add(activator);
+        return _ToolbarIconTextButton(
+          icon: item.icon ?? Icons.circle,
+          label: item.label,
+          onPressed: activator,
+          semanticsLabel: item.semanticsLabel,
+          destructive: item.destructive,
+          expand: true,
+          itemIndex: i,
+          menuTheme: theme,
+          disabled: item.disabled,
+          shortcutHint: item.shortcutHint,
+        );
+      });
 
-        final layout = SContextMenuControllers.computeMenuLayout(
-          context: context,
-          globalPosition: globalPosition,
-          targetWidth: targetWidth,
-          buttonCount: buttonWidgets.length,
-          overlaySize: overlaySize,
-          followAnchor: widget.followAnchor,
-          childKey: _childKey,
-        );
-        final panelRect = layout.panelRect;
-        final overlayPanelRect = layout.overlayPanelRect;
-        final arrowConfig = layout.arrowConfig;
-        final pointerOffset = layout.pointerOffset;
-        final followerOffset = layout.followerOffset;
-        final contentHeight = SContextMenuControllers.computeContentHeight(
-          buttonWidgets.length,
-        );
-        final constrainedHeight = panelRect.height;
+      final layout = SContextMenuControllers.computeMenuLayout(
+        context: context,
+        globalPosition: globalPosition,
+        targetWidth: targetWidth,
+        buttonCount: buttonWidgets.length,
+        overlaySize: overlaySize,
+        followAnchor: widget.followAnchor,
+        childKey: _childKey,
+      );
+      final panelRect = layout.panelRect;
+      final overlayPanelRect = layout.overlayPanelRect;
+      final arrowConfig = layout.arrowConfig;
+      final pointerOffset = layout.pointerOffset;
+      final followerOffset = layout.followerOffset;
+      final contentHeight = SContextMenuControllers.computeContentHeight(
+        buttonWidgets.length,
+      );
+      final constrainedHeight = panelRect.height;
 
-        final panel = _ContextMenuPanel(
-          width: targetWidth,
-          maxHeight: constrainedHeight,
-          contentHeight: contentHeight,
-          semanticsMenuLabel: widget.semanticsMenuLabel,
-          theme: theme,
-          activators: activators,
-          children: buttonWidgets,
-        );
-        final t = widget.theme ?? const SContextMenuTheme();
-        final shell = _AnimatedMenuShell(
-          animationForward: _animationForward,
-          showDuration: t.showDuration,
-          hideDuration: t.hideDuration,
-          onDismissOutsideTap: () => _hide(reason: _DismissReason.outsideTap),
-          onEscapeDismiss: () => _hide(reason: _DismissReason.escape),
-          onOverlayRightClick: _handleOverlayRightClick,
-          overlaySize: overlaySize,
-          pointer: pointerOffset,
-          panelRect: panelRect,
-          arrowConfig: arrowConfig.copyWith(
-            baseWidth: theme.arrowBaseWidth,
-            cornerRadius: theme.arrowCornerRadius,
-            tipGap: theme.arrowTipGap,
-            maxLength: theme.arrowMaxLength,
-            shape: theme.arrowShape,
-            tipRoundness: theme.arrowTipRoundness,
-          ),
-          buttonCount: buttonLen,
-          showArrow: showArrow,
-          requestActivate: (index) {
-            if (index >= 0 && index < activators.length) {
-              activators[index]();
-            }
-          },
-          enableDismissLayer: !widget.followAnchor,
-          theme: theme,
-          tapRegionGroupId: _resolveTapRegionGroupId(context),
-          child: panel,
-        );
-        if (widget.followAnchor) {
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: TapRegion(
-                  groupId: _resolveTapRegionGroupId(context),
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (event) {
-                      if (event.buttons == kSecondaryMouseButton) {
-                        _handleOverlayRightClick(event.position);
-                      } else if (!overlayPanelRect.contains(
-                        event.localPosition,
-                      )) {
-                        _hide(reason: _DismissReason.outsideTap);
-                      }
-                    },
-                    child: const SizedBox.expand(),
-                  ),
+      final panel = _ContextMenuPanel(
+        width: targetWidth,
+        maxHeight: constrainedHeight,
+        contentHeight: contentHeight,
+        semanticsMenuLabel: widget.semanticsMenuLabel,
+        theme: theme,
+        activators: activators,
+        children: buttonWidgets,
+      );
+      final t = widget.theme ?? const SContextMenuTheme();
+      final shell = _AnimatedMenuShell(
+        animationForward: _animationForward,
+        showDuration: t.showDuration,
+        hideDuration: t.hideDuration,
+        onDismissOutsideTap: () => _hide(reason: _DismissReason.outsideTap),
+        onEscapeDismiss: () => _hide(reason: _DismissReason.escape),
+        onOverlayRightClick: _handleOverlayRightClick,
+        overlaySize: overlaySize,
+        pointer: pointerOffset,
+        panelRect: panelRect,
+        arrowConfig: arrowConfig.copyWith(
+          baseWidth: theme.arrowBaseWidth,
+          cornerRadius: theme.arrowCornerRadius,
+          tipGap: theme.arrowTipGap,
+          maxLength: theme.arrowMaxLength,
+          shape: theme.arrowShape,
+          tipRoundness: theme.arrowTipRoundness,
+        ),
+        buttonCount: buttonLen,
+        showArrow: showArrow,
+        requestActivate: (index) {
+          if (index >= 0 && index < activators.length) {
+            activators[index]();
+          }
+        },
+        enableDismissLayer: !widget.followAnchor,
+        theme: theme,
+        tapRegionGroupId: _resolveTapRegionGroupId(context),
+        child: panel,
+      );
+      if (widget.followAnchor) {
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: TapRegion(
+                groupId: _resolveTapRegionGroupId(context),
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (event) {
+                    if (event.buttons == kSecondaryMouseButton) {
+                      _handleOverlayRightClick(event.position);
+                    } else if (!overlayPanelRect.contains(
+                      event.localPosition,
+                    )) {
+                      _hide(reason: _DismissReason.outsideTap);
+                    }
+                  },
+                  child: const SizedBox.expand(),
                 ),
               ),
-              CompositedTransformFollower(
-                link: _layerLink,
-                showWhenUnlinked: false,
-                offset: followerOffset,
-                child: shell,
-              ),
-            ],
-          );
-        }
-        return shell;
-      },
-    );
-    overlay.insert(_menuOverlayEntry!);
+            ),
+            CompositedTransformFollower(
+              link: _layerLink,
+              showWhenUnlinked: false,
+              offset: followerOffset,
+              child: shell,
+            ),
+          ],
+        );
+      }
+      return shell;
+    };
+    _menuOpen = true;
+    _menuActivationOrder = OverlayActivationOrder.next();
+    _registerMenuLayer();
     // Register in global tracking sets.
     SContextMenu._openMenus.add(this);
     SContextMenu._activeMenuState =
@@ -539,11 +546,26 @@ class _SContextMenuState extends State<SContextMenu>
     });
   }
 
+  void _registerMenuLayer() {
+    OverlayInterleaveManager.registerLayer(
+      id: _menuLayerId,
+      activationOrder: _menuActivationOrder,
+      stackLevel: PopOverlayStackLevels.overlay,
+      context: context,
+      builder: _menuLayerBuilder!,
+    );
+  }
+
+  void _removeMenuLayer() {
+    _menuOpen = false;
+    OverlayInterleaveManager.unregisterLayer(_menuLayerId);
+  }
+
   void _hide({
     bool animate = true,
     _DismissReason reason = _DismissReason.programmatic,
   }) {
-    if (_menuOverlayEntry == null) return;
+    if (!_menuOpen) return;
 
     if (reason == _DismissReason.outsideTap && !_outsideTapCallbackFired) {
       _outsideTapCallbackFired = true;
@@ -552,8 +574,7 @@ class _SContextMenuState extends State<SContextMenu>
 
     final bool wasActive = identical(SContextMenu._activeMenuState, this);
     if (!animate) {
-      _menuOverlayEntry?.remove();
-      _menuOverlayEntry = null;
+      _removeMenuLayer();
       _animationForward = false;
       _isReverseHiding = false;
       SContextMenu._openMenus.remove(this);
@@ -569,8 +590,7 @@ class _SContextMenuState extends State<SContextMenu>
       return;
     }
     if (_isReverseHiding) {
-      _menuOverlayEntry?.remove();
-      _menuOverlayEntry = null;
+      _removeMenuLayer();
       SContextMenu._openMenus.remove(this);
       if (wasActive) {
         SContextMenu._activeMenuState = SContextMenu._openMenus.isNotEmpty
@@ -590,8 +610,7 @@ class _SContextMenuState extends State<SContextMenu>
     final t = widget.theme ?? const SContextMenuTheme();
     Future.delayed(t.hideDuration, () {
       if (mounted && _isReverseHiding) {
-        _menuOverlayEntry?.remove();
-        _menuOverlayEntry = null;
+        _removeMenuLayer();
         _isReverseHiding = false;
         if (!_closeCallbackFired) {
           _closeCallbackFired = true;
@@ -626,10 +645,10 @@ class _SContextMenuState extends State<SContextMenu>
   void didUpdateWidget(covariant SContextMenu oldWidget) {
     super.didUpdateWidget(oldWidget);
     // If the menu is open and buttons changed, schedule overlay rebuild for next frame
-    if (_menuOverlayEntry != null && widget.buttons != oldWidget.buttons) {
+    if (_menuOpen && widget.buttons != oldWidget.buttons) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _menuOverlayEntry != null) {
-          _menuOverlayEntry!.markNeedsBuild();
+        if (mounted && _menuOpen) {
+          _registerMenuLayer();
         }
       });
     }
@@ -646,7 +665,7 @@ class _SContextMenuState extends State<SContextMenu>
 
   @override
   void didChangeMetrics() {
-    if (_lastGlobalPosition != null && _menuOverlayEntry != null) {
+    if (_lastGlobalPosition != null && _menuOpen) {
       _binding.addPostFrameCallback((_) {
         if (mounted && _lastGlobalPosition != null) {
           _show(_lastGlobalPosition!);
@@ -698,7 +717,7 @@ class _SContextMenuState extends State<SContextMenu>
         );
         if (!_gestureState.longTapFired && duration < holdDuration) {
           // Only dismiss if menu is open and tap was a quick tap on the child
-          if (_menuOverlayEntry != null) {
+          if (_menuOpen) {
             _hide(reason: _DismissReason.outsideTap);
           }
         }

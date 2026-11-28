@@ -979,8 +979,19 @@ class _PopThisBootstrapper {
   }
 }
 
+/// Handle to a PopThis layer registered with [OverlayInterleaveManager].
+class _PopThisLayerHandle {
+  _PopThisLayerHandle(this.id);
+
+  final String id;
+
+  void dismiss() => OverlayInterleaveManager.unregisterLayer(id);
+}
+
+int _popThisLayerCounter = 0;
+
 /// Helper function to show a custom overlay with auto-dismiss support
-OverlayEntry _showCustomOverlay(
+_PopThisLayerHandle _showCustomOverlay(
   Widget Function(BuildContext, double) builder, {
   Duration? duration,
   BuildContext? context,
@@ -988,33 +999,26 @@ OverlayEntry _showCustomOverlay(
   // Ensure overlay system is available
   _PopThisBootstrapper.ensureInstalled(context: context);
 
-  final overlayState = _PopThisBootstrapper.overlayState;
-  if (overlayState == null) {
+  if (_PopThisBootstrapper.overlayState == null) {
     throw Exception(
       'PopThis: Could not find an Overlay in the widget tree. '
       'Make sure your app has a MaterialApp or WidgetsApp.',
     );
   }
 
-  final entry = OverlayEntry(
-    builder: (context) => Sizer(
+  final handle = _PopThisLayerHandle('pop_this_${++_popThisLayerCounter}');
+  OverlayInterleaveManager.registerLayer(
+    id: handle.id,
+    activationOrder: OverlayActivationOrder.next(),
+    stackLevel: PopOverlayStackLevels.critical,
+    context: context,
+    builder: () => Sizer(
       builder: (sizerContext, orientation, deviceType) {
         return builder(sizerContext, 1.0);
       },
     ),
   );
-
-  overlayState.insert(entry);
-  return entry;
-}
-
-/// Extension to add dismiss method to OverlayEntry
-extension _OverlayEntryDismiss on OverlayEntry {
-  void dismiss() {
-    if (mounted) {
-      remove();
-    }
-  }
+  return handle;
 }
 
 ///****************************************** */
@@ -1129,12 +1133,12 @@ final _onDismissTimerController = RM.inject<_OnDismissController?>(
 final _shouldAnimateOutNotifier = ValueNotifier<bool>(false);
 
 // controller used privately by PopThis package in order to call the popup overlay and dismiss it
-final _popThisController = RM.inject<OverlayEntry?>(
+final _popThisController = RM.inject<_PopThisLayerHandle?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );
 
-final _secondaryTempPopThisController = RM.inject<OverlayEntry?>(
+final _secondaryTempPopThisController = RM.inject<_PopThisLayerHandle?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );
@@ -1171,12 +1175,12 @@ void refreshPopThisControllers() {
 
 //**************************************************** */
 
-final _errorOverlayController = RM.inject<OverlayEntry?>(
+final _errorOverlayController = RM.inject<_PopThisLayerHandle?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );
 
-final _successOverlayController = RM.inject<OverlayEntry?>(
+final _successOverlayController = RM.inject<_PopThisLayerHandle?>(
   () => null,
   autoDisposeWhenNotUsed: true,
 );

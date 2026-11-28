@@ -117,42 +117,48 @@ class InputDoneView extends StatelessWidget {
 
 /// Utility class to show/remove a floating keyboard "Done" button overlay.
 class KeyboardOverlay {
-  static OverlayEntry? _overlayEntry;
+  static const String _layerId = 'keyboard_overlay_done';
   static void Function()? onTapProvided;
 
   static void showDoneButtonOverlay({
     required BuildContext context,
     void Function()? onTap,
   }) {
-    if (_overlayEntry != null) {
+    if (OverlayInterleaveManager.containsLayer(_layerId)) {
       return;
     }
 
     //get the onTap provided (if any) so to pass it to the Done Button Overlay
     onTapProvided = onTap;
 
-    OverlayState? overlayState = Overlay.of(context);
-    _overlayEntry = OverlayEntry(
-      builder: (context) {
-        return Positioned(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-          right: 0.0,
-          left: 0.0,
-          child: InputDoneView(onTap: onTapProvided),
-        );
-      },
+    OverlayInterleaveManager.registerLayer(
+      id: _layerId,
+      activationOrder: OverlayActivationOrder.next(),
+      stackLevel: PopOverlayStackLevels.overlay,
+      context: context,
+      builder: () => const _KeyboardDoneLayer(),
     );
-
-    overlayState.insert(_overlayEntry!);
   }
 
   static void removeOverlay() {
-    if (_overlayEntry != null) {
-      _overlayEntry!.remove();
-      _overlayEntry = null;
-    }
+    OverlayInterleaveManager.unregisterLayer(_layerId);
     // Note: onTapProvided is called in InputDoneView.onPressed, not here
     // to avoid double-calling when Done button is tapped
+  }
+}
+
+/// Positions [InputDoneView] above the keyboard for [KeyboardOverlay].
+class _KeyboardDoneLayer extends StatelessWidget {
+  const _KeyboardDoneLayer();
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      bottom: MediaQuery.of(context).viewInsets.bottom,
+      right: 0.0,
+      left: 0.0,
+      child: InputDoneView(onTap: KeyboardOverlay.onTapProvided),
+    );
   }
 }
 
