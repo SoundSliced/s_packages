@@ -244,48 +244,59 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
             );
             // Just observe - don't consume, let child widgets handle the tap
           },
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              //the arrow tip of the bubble
-              Positioned(
-                bottom: -12,
-                left: 0,
-                right: 0,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Transform.scale(
-                    scale: 2.0,
-                    child: Icon(
-                      Icons.arrow_drop_down,
-                      color: widget.content.bubbleColor,
-                    ),
-                  ),
-                ),
-              ),
-
-              // The bubble content - use AbsorbPointer when ignoring so TapRegion still detects inside/outside
-              Builder(
-                builder: (context) {
-                  final bubbleWidget = _BubbleWidget(
-                    bubbleColor: widget.content.bubbleColor,
-                    content: widget.content.child ?? Container(),
-                  );
-                  // Use AbsorbPointer when ignoring: it still participates in hit testing
-                  // (so TapRegion knows taps are "inside"), but doesn't pass events to children.
-                  // When NOT ignoring, just return the widget directly so children get taps.
-                  if (widget.shouldIgnorePointer) {
-                    return AbsorbPointer(
-                      key: const Key('bubble_label_absorb'),
-                      absorbing: true,
-                      child: bubbleWidget,
+          child: Builder(
+            builder: (context) {
+              final hasBorder = widget.content.borderColor != null;
+              final Widget bubbleStack = hasBorder
+                  ? _BorderedBubbleWidget(
+                      bubbleColor: widget.content.bubbleColor,
+                      borderColor: widget.content.borderColor!,
+                      borderWidth: widget.content.borderWidth,
+                      borderRadius: widget.content.borderRadius,
+                      contentPadding: widget.content.contentPadding,
+                      content: widget.content.child ?? Container(),
+                    )
+                  : Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        //the arrow tip of the bubble
+                        Positioned(
+                          bottom: -12,
+                          left: 0,
+                          right: 0,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Transform.scale(
+                              scale: 2.0,
+                              child: Icon(
+                                Icons.arrow_drop_down,
+                                color: widget.content.bubbleColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _BubbleWidget(
+                          bubbleColor: widget.content.bubbleColor,
+                          borderRadius: widget.content.borderRadius,
+                          contentPadding: widget.content.contentPadding,
+                          content: widget.content.child ?? Container(),
+                        ),
+                      ],
                     );
-                  } else {
-                    return bubbleWidget;
-                  }
-                },
-              ),
-            ],
+
+              // Use AbsorbPointer when ignoring: it still participates in hit testing
+              // (so TapRegion knows taps are "inside"), but doesn't pass events to children.
+              // When NOT ignoring, just return the widget directly so children get taps.
+              if (widget.shouldIgnorePointer) {
+                return AbsorbPointer(
+                  key: const Key('bubble_label_absorb'),
+                  absorbing: true,
+                  child: bubbleStack,
+                );
+              } else {
+                return bubbleStack;
+              }
+            },
           ).animate(effects: widget.effects),
         ),
       ),
@@ -295,23 +306,159 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
 
 class _BubbleWidget extends StatelessWidget {
   final Color? bubbleColor;
+  final double borderRadius;
+  final EdgeInsetsGeometry? contentPadding;
   final Widget content;
 
-  const _BubbleWidget({this.bubbleColor, required this.content});
+  const _BubbleWidget({
+    this.bubbleColor,
+    this.borderRadius = 10.0,
+    this.contentPadding,
+    required this.content,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding:
+            contentPadding ??
+            const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(borderRadius),
           color: bubbleColor ?? Colors.blue.shade300,
         ),
         child: Center(child: content),
       ),
     );
+  }
+}
+
+/// Renders a speech-bubble container whose rounded rectangle and bottom-center
+/// pointy tip share a single continuous filled and stroked path.
+class _BorderedBubbleWidget extends StatelessWidget {
+  static const double _tipWidth = 14.0;
+  static const double _tipHeight = 8.0;
+
+  final Color? bubbleColor;
+  final Color borderColor;
+  final double borderWidth;
+  final double borderRadius;
+  final EdgeInsetsGeometry? contentPadding;
+  final Widget content;
+
+  const _BorderedBubbleWidget({
+    this.bubbleColor,
+    required this.borderColor,
+    required this.borderWidth,
+    required this.borderRadius,
+    this.contentPadding,
+    required this.content,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fillColor = bubbleColor ?? Colors.blue.shade300;
+    final innerRadius = (borderRadius - borderWidth / 2).clamp(0.0, 100.0);
+    return Material(
+      color: Colors.transparent,
+      child: CustomPaint(
+        painter: _BubbleShapePainter(
+          fillColor: fillColor,
+          borderColor: borderColor,
+          borderWidth: borderWidth,
+          borderRadius: borderRadius,
+          tipWidth: _tipWidth,
+          tipHeight: _tipHeight,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: _tipHeight),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(innerRadius),
+            child: Padding(
+              padding:
+                  contentPadding ??
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BubbleShapePainter extends CustomPainter {
+  final Color fillColor;
+  final Color borderColor;
+  final double borderWidth;
+  final double borderRadius;
+  final double tipWidth;
+  final double tipHeight;
+
+  const _BubbleShapePainter({
+    required this.fillColor,
+    required this.borderColor,
+    required this.borderWidth,
+    required this.borderRadius,
+    required this.tipWidth,
+    required this.tipHeight,
+  });
+
+  Path _buildBubblePath(Size size) {
+    final w = size.width;
+    final h = (size.height - tipHeight).clamp(0.0, size.height);
+    final r = borderRadius.clamp(0.0, (w < h ? w : h) / 2);
+    final cx = w / 2;
+    final halfTip = (tipWidth / 2).clamp(0.0, (w / 2 - r).clamp(0.0, w / 2));
+
+    final path = Path()
+      ..moveTo(r, 0)
+      ..lineTo(w - r, 0)
+      ..arcToPoint(Offset(w, r), radius: Radius.circular(r))
+      ..lineTo(w, h - r)
+      ..arcToPoint(Offset(w - r, h), radius: Radius.circular(r))
+      ..lineTo(cx + halfTip, h)
+      ..lineTo(cx, h + tipHeight)
+      ..lineTo(cx - halfTip, h)
+      ..lineTo(r, h)
+      ..arcToPoint(Offset(0, h - r), radius: Radius.circular(r))
+      ..lineTo(0, r)
+      ..arcToPoint(Offset(r, 0), radius: Radius.circular(r))
+      ..close();
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = _buildBubblePath(size);
+
+    canvas.drawShadow(path, Colors.black.withValues(alpha: 0.22), 8.0, false);
+
+    final fillPaint = Paint()
+      ..color = fillColor
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(path, fillPaint);
+
+    if (borderWidth > 0) {
+      final strokePaint = Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = borderWidth
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(path, strokePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BubbleShapePainter oldDelegate) {
+    return oldDelegate.fillColor != fillColor ||
+        oldDelegate.borderColor != borderColor ||
+        oldDelegate.borderWidth != borderWidth ||
+        oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.tipWidth != tipWidth ||
+        oldDelegate.tipHeight != tipHeight;
   }
 }
 
@@ -421,6 +568,20 @@ class BubbleLabelContent {
   /// default color will be used by `_BubbleWidget`.
   final Color? bubbleColor;
 
+  /// Optional outline color painted continuously around both the bubble body
+  /// and its bottom-center pointy tip.
+  final Color? borderColor;
+
+  /// Stroke width of [borderColor] when set. Defaults to `1.5`.
+  final double borderWidth;
+
+  /// Corner radius of the bubble container. Defaults to `10.0`.
+  final double borderRadius;
+
+  /// Optional padding around [child] inside the bubble. Defaults to
+  /// `EdgeInsets.symmetric(horizontal: 10, vertical: 6)`.
+  final EdgeInsetsGeometry? contentPadding;
+
   // Removed explicit label width and height; bubble adapts to child size.
 
   /// Vertical padding between the child widget and the bubble (floating
@@ -500,6 +661,10 @@ class BubbleLabelContent {
   BubbleLabelContent._internal({
     String? id,
     this.bubbleColor,
+    this.borderColor,
+    this.borderWidth = 1.5,
+    this.borderRadius = 10.0,
+    this.contentPadding,
     this.child,
     this.backgroundOverlayLayerOpacity,
     // label size is derived from child
@@ -524,6 +689,10 @@ class BubbleLabelContent {
   BubbleLabelContent({
     String? id,
     this.bubbleColor,
+    this.borderColor,
+    this.borderWidth = 1.5,
+    this.borderRadius = 10.0,
+    this.contentPadding,
     this.child,
     this.backgroundOverlayLayerOpacity,
     // label size is derived from child
@@ -563,6 +732,10 @@ class BubbleLabelContent {
   /// the original value from the current instance.
   BubbleLabelContent copyWith({
     Color? bubbleColor,
+    Color? borderColor,
+    double? borderWidth,
+    double? borderRadius,
+    EdgeInsetsGeometry? contentPadding,
     double? floatingVerticalPadding,
     Widget? child,
     double? backgroundOverlayLayerOpacity,
@@ -581,6 +754,10 @@ class BubbleLabelContent {
     return BubbleLabelContent._internal(
       id: id ?? this.id,
       bubbleColor: bubbleColor ?? this.bubbleColor,
+      borderColor: borderColor ?? this.borderColor,
+      borderWidth: borderWidth ?? this.borderWidth,
+      borderRadius: borderRadius ?? this.borderRadius,
+      contentPadding: contentPadding ?? this.contentPadding,
       verticalPadding: floatingVerticalPadding ?? this.floatingVerticalPadding,
       child: child ?? this.child,
       backgroundOverlayLayerOpacity:
@@ -606,6 +783,10 @@ class BubbleLabelContent {
     return BubbleLabelContent._internal(
       id: id,
       bubbleColor: bubbleColor,
+      borderColor: borderColor,
+      borderWidth: borderWidth,
+      borderRadius: borderRadius,
+      contentPadding: contentPadding,
       child: child,
       backgroundOverlayLayerOpacity: backgroundOverlayLayerOpacity,
       verticalPadding: floatingVerticalPadding,

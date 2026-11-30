@@ -1,3 +1,9 @@
+## 8.0.5
+
+### Enhancements
+
+- `BubbleLabelContent` now accepts optional `borderColor`, `borderWidth`, `borderRadius`, and `contentPadding` parameters. When `borderColor` is provided, `BubbleLabel` paints the rounded bubble body and its bottom-center pointy tip as a single continuous filled and stroked speech-bubble path so the border wraps seamlessly around both the bubble and its tip.
+
 ## 8.0.4
 
 ### Fixes
