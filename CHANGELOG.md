@@ -1,3 +1,11 @@
+## 8.0.4
+
+### Fixes
+
+- `PopOverlay` `FrameDesign` containers, header/bottom bars, cancel/success/info/close buttons, and non-template popup wrappers read `Theme.of(context).colorScheme` (`surface`, `surfaceContainer`, `surfaceContainerHigh`, `outlineVariant`, `onSurface`, `onSurfaceVariant`) instead of hardcoded light colours, while still honouring explicit `frameColor`, `titleBarColor`, and `bottomBarColor` overrides.
+- `WeekCalendar` day numbers, weekday headers, month navigation buttons, `"Today"`, `"Prev Month"`, `"Next Month"`, and the header date picker dialog read `Theme.of(context).colorScheme` so dark and light themes remain legible without changing the public API.
+- `SDropdown` defaults (`SDropdownDecoration.defaultFor`) derive `closedFillColor`, `expandedFillColor`, borders, chevrons, clear icon, and header/hint/item text styles from `Theme.of(context).colorScheme` when not explicitly overridden.
+
 ## 8.0.3
 
 ### Fixes
