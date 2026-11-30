@@ -380,6 +380,7 @@ class _PopOverlayFrameDesignWidgetState
                           _PopOverlayContainer(
                             height: _computedHeight,
                             width: _computedWidth,
+                            frameColor: widget.popContent.frameColor,
                             borderRadius: widget.popContent.borderRadius,
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -484,6 +485,7 @@ class _PopOverlayFrameDesignWidgetState
           _PopOverlayContainer(
             height: finalHeight,
             width: finalWidth,
+            frameColor: widget.popContent.frameColor,
             borderRadius: widget.popContent.borderRadius,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -545,6 +547,7 @@ class _PopOverlayFrameDesignWidgetState
   Widget _buildNonTemplateWrapper() {
     // Build a simple framed container when no template is provided.
     Widget content = _wrapPopupContent(widget.child);
+    final colorScheme = Theme.of(context).colorScheme;
 
     // Apply the same styling as the original non-template popups
     Widget styledContent = FittedBox(
@@ -552,15 +555,14 @@ class _PopOverlayFrameDesignWidgetState
       child: Container(
         padding: EdgeInsets.all(widget.popContent.frameWidth),
         decoration: BoxDecoration(
-          color:
-              widget.popContent.frameColor ??
-              Colors.white.withValues(alpha: 0.85),
+          color: widget.popContent.frameColor ?? colorScheme.surface,
+          border: Border.all(color: colorScheme.outlineVariant, width: 1),
           borderRadius:
               widget.popContent.borderRadius ?? BorderRadius.circular(10),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.2),
-              blurRadius: 10,
+              color: Colors.black.withValues(alpha: 0.28),
+              blurRadius: 14,
               spreadRadius: 1,
             ),
           ],
@@ -683,6 +685,7 @@ class _FramedPopupEntryTransitionState
 class _PopOverlayContainer extends StatefulWidget {
   final double? height; // Made nullable to support auto-height
   final double? width; // Made nullable to support auto-width
+  final Color? frameColor;
   final Widget child;
 
   final BorderRadiusGeometry? borderRadius;
@@ -693,6 +696,7 @@ class _PopOverlayContainer extends StatefulWidget {
     required this.height,
     required this.width,
     required this.child,
+    this.frameColor,
     this.borderRadius,
   });
 
@@ -703,6 +707,7 @@ class _PopOverlayContainer extends StatefulWidget {
 class _PopOverlayContainerState extends State<_PopOverlayContainer> {
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     // Animated container for frame styling and size changes.
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
@@ -710,17 +715,17 @@ class _PopOverlayContainerState extends State<_PopOverlayContainer> {
       height: widget.height,
       width: widget.width,
       decoration: BoxDecoration(
-        color: const Color.fromARGB(255, 235, 241, 245),
+        color: widget.frameColor ?? colorScheme.surface,
         border: Border.all(
-          color: const Color.fromARGB(255, 215, 220, 227),
-          width: 0.4,
+          color: colorScheme.outlineVariant,
+          width: 1,
         ),
         borderRadius:
             widget.borderRadius ??
             BorderRadius.circular(_PopOverlayContainer._borderRadius),
         boxShadow: const [
           BoxShadow(
-            color: Color.fromARGB(20, 0, 0, 0), // 0.08 alpha = 20/255
+            color: Color.fromARGB(45, 0, 0, 0),
             blurRadius: 20,
             offset: Offset(0, 4),
           ),
@@ -771,44 +776,60 @@ class _PopOverlayHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (titleBarHeight <= 0) {
+      return const SizedBox.shrink();
+    }
+    final colorScheme = Theme.of(context).colorScheme;
+    final resolvedBarColor = titleBarColor ?? colorScheme.surfaceContainerHigh;
+    final isBarDark =
+        ThemeData.estimateBrightnessForColor(resolvedBarColor) ==
+        Brightness.dark;
+    final titleColor = titleBarColor == null
+        ? colorScheme.onSurface
+        : (isBarDark ? Colors.white : const Color(0xFF0F172A));
+    final subtitleColor = titleBarColor == null
+        ? colorScheme.onSurfaceVariant
+        : (isBarDark ? Colors.white70 : const Color(0xFF475569));
+
     // Build the header bar with title, info, trailing widgets, and close button.
     return Container(
       height: titleBarHeight,
       width: width,
       decoration: BoxDecoration(
-        color:
-            titleBarColor ??
-            const Color.fromARGB(
-              255,
-              40,
-              45,
-              50,
-            ), // Slightly lighter dark color for better visibility
+        color: resolvedBarColor,
         borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(_titleBarBorderRadius),
           topRight: Radius.circular(_titleBarBorderRadius),
         ),
+        border: Border(
+          bottom: BorderSide(color: colorScheme.outlineVariant, width: 1),
+        ),
       ),
-      child: Padding(
-        padding: _headerPadding,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: _DraggableTitle(
-                title: title,
-                subtitle: subtitle,
-                titlePrefixIcon: titlePrefixIcon,
-                isDraggable: isDraggable,
-                popContent: popContent,
+      child: IconTheme.merge(
+        data: IconThemeData(color: subtitleColor),
+        child: Padding(
+          padding: _headerPadding,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: _DraggableTitle(
+                  title: title,
+                  subtitle: subtitle,
+                  titlePrefixIcon: titlePrefixIcon,
+                  titleColor: titleColor,
+                  subtitleColor: subtitleColor,
+                  isDraggable: isDraggable,
+                  popContent: popContent,
+                ),
               ),
-            ),
-            if (info != null)
-              PopOverlay.infoButton(info: info!, popContentId: popContent.id),
-            ...?headerTrailingWidgets,
-            if (showCloseButton) PopOverlay.closeButton(popContent.id),
-          ],
+              if (info != null)
+                PopOverlay.infoButton(info: info!, popContentId: popContent.id),
+              ...?headerTrailingWidgets,
+              if (showCloseButton) PopOverlay.closeButton(popContent.id),
+            ],
+          ),
         ),
       ),
     );
@@ -823,6 +844,8 @@ class _DraggableTitle extends StatelessWidget {
   final String title;
   final String? subtitle;
   final IconData titlePrefixIcon;
+  final Color titleColor;
+  final Color subtitleColor;
   final bool isDraggable;
   final PopOverlayContent popContent;
 
@@ -833,6 +856,8 @@ class _DraggableTitle extends StatelessWidget {
   const _DraggableTitle({
     required this.title,
     required this.titlePrefixIcon,
+    required this.titleColor,
+    required this.subtitleColor,
     required this.isDraggable,
     required this.popContent,
     this.subtitle,
@@ -845,6 +870,8 @@ class _DraggableTitle extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       titlePrefixIcon: titlePrefixIcon,
+      titleColor: titleColor,
+      subtitleColor: subtitleColor,
     );
 
     // Early return for non-draggable case to avoid unnecessary widget creation
@@ -909,6 +936,8 @@ class _TitleContent extends StatelessWidget {
   final String title;
   final String? subtitle;
   final IconData titlePrefixIcon;
+  final Color titleColor;
+  final Color subtitleColor;
 
   static const double _iconSize = 24.0;
   static const double _iconTextSpacing = 12.0;
@@ -916,6 +945,8 @@ class _TitleContent extends StatelessWidget {
   const _TitleContent({
     required this.title,
     required this.titlePrefixIcon,
+    required this.titleColor,
+    required this.subtitleColor,
     this.subtitle,
   });
 
@@ -927,7 +958,7 @@ class _TitleContent extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(titlePrefixIcon, size: _iconSize, color: Colors.grey[500]),
+        Icon(titlePrefixIcon, size: _iconSize, color: subtitleColor),
         const SizedBox(width: _iconTextSpacing),
         Flexible(
           child: Column(
@@ -938,8 +969,8 @@ class _TitleContent extends StatelessWidget {
                 title,
                 style: TextStyle(
                   fontSize: 20,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.grey[300],
+                  fontWeight: FontWeight.w600,
+                  color: titleColor,
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -949,7 +980,7 @@ class _TitleContent extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w400,
-                    color: Colors.grey[500],
+                    color: subtitleColor,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1134,23 +1165,19 @@ class _BottomBarButtons extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final colorScheme = Theme.of(context).colorScheme;
     final container = Container(
       height: height,
       padding: EdgeInsets.all(height == null ? _containerPadding : 8),
       decoration: BoxDecoration(
-        color:
-            bottomBarColor ??
-            const Color.fromARGB(
-              198,
-              216,
-              222,
-              233,
-            ), // More opaque for better visibility
+        color: bottomBarColor ?? colorScheme.surfaceContainer,
         borderRadius: const BorderRadius.only(
           bottomLeft: Radius.circular(10),
           bottomRight: Radius.circular(10),
         ),
-        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
+        border: Border(
+          top: BorderSide(color: colorScheme.outlineVariant, width: 1),
+        ),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1208,12 +1235,9 @@ class _CancelButton extends StatefulWidget {
 
   // Performance optimized constants
   static const double _buttonWidth = 260.0;
-  static const Color _backgroundColor = Color(0xFFF3F4F6);
-  static const Color _borderColor = Color(0xFFD1D5DB);
-  static const Color _textColor = Color(0xFF374151);
   static const double _fontSize = 15.0;
   static const double _letterSpacing = -0.25;
-  static const FontWeight _fontWeight = FontWeight.w800;
+  static const FontWeight _fontWeight = FontWeight.w700;
   final Color? cancelButtonColor;
   final FocusNode? focusNode;
   const _CancelButton({
@@ -1230,10 +1254,11 @@ class _CancelButton extends StatefulWidget {
 }
 
 class _CancelButtonState extends State<_CancelButton> {
-  Color? onFocusColor;
+  bool _hasFocus = false;
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     // Build cancel button with focus/hover styling.
     return Material(
       color: Colors.transparent,
@@ -1241,23 +1266,18 @@ class _CancelButtonState extends State<_CancelButton> {
         borderRadius: BorderRadius.circular(widget.borderRadiusValue),
         focusNode: widget.focusNode,
         onTap: () => widget.onCancel?.call(),
-        onFocusChange: (value) => setState(
-          () => onFocusColor = value
-              ? Colors.blue.shade800.withValues(alpha: 0.6)
-              : null,
-        ),
+        onFocusChange: (value) => setState(() => _hasFocus = value),
         child: Container(
           height: widget.buttonHeight,
           width: _CancelButton._buttonWidth,
           decoration: BoxDecoration(
-            color: _CancelButton._backgroundColor,
+            color: colorScheme.surfaceContainerHigh,
             borderRadius: BorderRadius.circular(widget.borderRadiusValue),
             border: Border.all(
-              color:
-                  onFocusColor ??
-                  widget.cancelButtonColor ??
-                  _CancelButton._borderColor,
-              width: onFocusColor == null ? 1 : 2,
+              color: _hasFocus
+                  ? colorScheme.primary
+                  : (widget.cancelButtonColor ?? colorScheme.outlineVariant),
+              width: _hasFocus ? 2 : 1,
             ),
           ),
           child: Center(
@@ -1265,7 +1285,7 @@ class _CancelButtonState extends State<_CancelButton> {
               widget.cancelButtonTitle,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: _CancelButton._textColor,
+                color: colorScheme.onSurface,
                 fontSize: _CancelButton._fontSize,
                 fontWeight: _CancelButton._fontWeight,
                 letterSpacing: _CancelButton._letterSpacing,
@@ -1419,7 +1439,8 @@ class _SuccessButtonState extends State<_SuccessButton> {
             height: widget.buttonHeight,
             width: _SuccessButton._buttonWidth,
             decoration: BoxDecoration(
-              color: _SuccessButton._backgroundColor,
+              color:
+                  widget.successButtonColor ?? _SuccessButton._backgroundColor,
               borderRadius: BorderRadius.circular(widget.borderRadiusValue),
               border: Border.all(
                 color:

@@ -513,12 +513,14 @@ class PopOverlay {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.only(left: 20.0),
-              child: Text(
-                info,
-                style: TextStyle(
-                  color: Colors.black,
-                  fontSize: 12,
-                  fontWeight: FontWeight.normal,
+              child: Builder(
+                builder: (context) => Text(
+                  info,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.normal,
+                  ),
                 ),
               ),
             ),
@@ -533,7 +535,14 @@ class PopOverlay {
           ),
         ),
       ),
-      child: Icon(Icons.info, color: Colors.blue[100]),
+      child: Builder(
+        builder: (context) => Icon(
+          Icons.info,
+          color:
+              IconTheme.of(context).color ??
+              Theme.of(context).colorScheme.primary,
+        ),
+      ),
     ),
   );
 
@@ -550,7 +559,14 @@ class PopOverlay {
               PopOverlay.removePop(popoverlayName);
             }
           },
-          child: Icon(Icons.close, color: Colors.red[100]),
+          child: Builder(
+            builder: (context) => Icon(
+              Icons.close,
+              color:
+                  IconTheme.of(context).color ??
+                  Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         ),
       );
 

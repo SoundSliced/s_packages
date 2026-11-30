@@ -116,6 +116,52 @@ class SDropdownDecoration {
     this.maxLines,
   });
 
+  /// Theme-aware default decoration for SDropdown
+  static SDropdownDecoration defaultFor(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return SDropdownDecoration(
+      closedFillColor: colorScheme.surfaceContainerHigh,
+      expandedFillColor: colorScheme.surface,
+      headerExpandedColor: colorScheme.surfaceContainer,
+      closedBorder: Border.fromBorderSide(
+        BorderSide(color: colorScheme.outline),
+      ),
+      expandedBorder: Border.fromBorderSide(
+        BorderSide(color: colorScheme.outlineVariant),
+      ),
+      closedBorderRadius: const BorderRadius.all(Radius.circular(8)),
+      expandedBorderRadius: const BorderRadius.all(Radius.circular(8)),
+      closedSuffixIcon: Icon(
+        Icons.keyboard_arrow_down,
+        size: 20,
+        color: colorScheme.onSurfaceVariant,
+      ),
+      expandedSuffixIcon: Icon(
+        Icons.keyboard_arrow_down,
+        size: 20,
+        color: colorScheme.onSurfaceVariant,
+      ),
+      headerStyle: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        color: colorScheme.onSurface,
+      ),
+      hintStyle: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 16),
+      listItemStyle: TextStyle(fontSize: 14, color: colorScheme.onSurface),
+      closedHeaderPadding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 8,
+      ),
+      expandedHeaderPadding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 8,
+      ),
+      itemsListPadding: const EdgeInsets.all(4),
+      listItemPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      maxLines: 1,
+    );
+  }
+
   /// Default decoration for SDropdown
   static SDropdownDecoration defaultDecoration = SDropdownDecoration(
     closedFillColor: Colors.white,

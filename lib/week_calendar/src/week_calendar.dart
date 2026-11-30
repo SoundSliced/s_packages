@@ -422,23 +422,36 @@ class _WeekCalendarState extends State<WeekCalendar> {
 
   /// Builds individual day indicator based on current style
   Widget _buildDayIndicator(DateTime day, bool isSelected) {
+    final colorScheme = Theme.of(context).colorScheme;
     final isMinimal = widget.calendarType == WeekCalendarType.minimal;
+    final isDisabled = day.isAfter(_today()) || _isDayDisabled(day);
     final textStyle = isSelected
         ? widget.calendarStyle.selectedDayTextStyle
         : widget.calendarStyle.inactiveDayTextStyle;
+    final selectedFg =
+        ThemeData.estimateBrightnessForColor(
+              widget.calendarStyle.activeDayColor,
+            ) ==
+            Brightness.dark
+        ? Colors.white
+        : const Color(0xFF0F172A);
+    final baseInactiveFg = textStyle.color ?? colorScheme.onSurface;
+    final inactiveFg = isDisabled
+        ? baseInactiveFg.withValues(alpha: 0.35)
+        : baseInactiveFg;
 
     Widget content = Text(
       day.day.toString(),
       style: isMinimal
           ? textStyle.copyWith(
-              color: isSelected ? widget.calendarStyle.activeDayColor : null,
+              color: isSelected
+                  ? widget.calendarStyle.activeDayColor
+                  : inactiveFg,
               fontWeight: isSelected ? FontWeight.bold : null,
               fontSize: isSelected ? 16 : 10,
             )
           : textStyle.copyWith(
-              color: isSelected
-                  ? Colors.white
-                  : Colors.black.withValues(alpha: 0.8),
+              color: isSelected ? selectedFg : inactiveFg,
               fontWeight: isSelected ? FontWeight.bold : null,
               fontSize: isSelected ? 15 : 12,
             ),
@@ -497,7 +510,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
               side: BorderSide(
                 color: isSelected
                     ? widget.calendarStyle.activeDayColor
-                    : Colors.grey,
+                    : colorScheme.outlineVariant,
                 width: 1.5,
               ),
             ),
@@ -522,7 +535,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
             decoration: BoxDecoration(
               color: isSelected
                   ? widget.calendarStyle.activeDayColor
-                  : Colors.white,
+                  : colorScheme.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(
                 widget.calendarStyle.dayIndicatorSize,
               ),
@@ -595,8 +608,14 @@ class _WeekCalendarState extends State<WeekCalendar> {
           horizontal: 16.0,
           vertical: 24.0,
         ),
-        backgroundColor: Theme.of(context).canvasColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(15),
+          side: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant,
+            width: 1,
+          ),
+        ),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: 325,
@@ -663,7 +682,11 @@ class _WeekCalendarState extends State<WeekCalendar> {
 
   /// Builds the month header with navigation controls
   Widget _buildMonthHeader() {
+    final colorScheme = Theme.of(context).colorScheme;
     final isMinimal = widget.calendarType == WeekCalendarType.minimal;
+    final navIconColor = widget.iconColor ?? colorScheme.onSurface;
+    final headerTextColor =
+        widget.calendarStyle.monthHeaderStyle.color ?? colorScheme.onSurface;
 
     return Padding(
       padding: isMinimal
@@ -685,15 +708,15 @@ class _WeekCalendarState extends State<WeekCalendar> {
                   children: [
                     // Previous Month Button
                     SInkButton(
-                      color: Colors.blueAccent,
+                      color: colorScheme.primary,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.blueAccent.withValues(alpha: 0.3),
+                          color: colorScheme.primary.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Icon(
                           widget.previousMonthIcon,
-                          color: widget.iconColor,
+                          color: navIconColor,
                           size: isMinimal ? 20 : 24,
                         ),
                       ),
@@ -729,7 +752,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                         children: [
                           // Date in Text format Header/button
                           SInkButton(
-                            color: Colors.blueAccent,
+                            color: colorScheme.primary,
                             onTap: (pos) async {
                               widget.onHeaderDateTapped?.call(pos);
 
@@ -753,6 +776,8 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                             .calendarStyle
                                             .monthHeaderStyle
                                             .copyWith(
+                                              color: colorScheme
+                                                  .onSurfaceVariant,
                                               fontSize: 12,
                                               fontWeight: FontWeight.normal,
                                             ),
@@ -772,6 +797,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                           .calendarStyle
                                           .monthHeaderStyle
                                           .copyWith(
+                                            color: headerTextColor,
                                             fontSize: 16,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -789,7 +815,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                               (widget.selectedDate.month != _headerDate.month ||
                                   widget.selectedDate.year != _headerDate.year))
                             SInkButton(
-                              color: Colors.blueAccent,
+                              color: colorScheme.primary,
                               onTap: (pos) {
                                 // Select today's date and navigate to it
                                 final today = _today();
@@ -855,7 +881,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                     Expanded(
                                       child: Icon(
                                         TablerIcons.calendarWeek,
-                                        color: Colors.blue.shade800,
+                                        color: colorScheme.primary,
                                         size: 14,
                                       ),
                                     ),
@@ -865,9 +891,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                       style: TextStyle(
                                         fontSize: 8,
                                         fontWeight: FontWeight.w600,
-                                        color: Colors.black.withValues(
-                                          alpha: 0.8,
-                                        ),
+                                        color: colorScheme.onSurface,
                                       ),
                                     ),
                                   ],
@@ -880,15 +904,15 @@ class _WeekCalendarState extends State<WeekCalendar> {
 
                     // Next Month Button
                     SInkButton(
-                      color: Colors.blueAccent,
+                      color: colorScheme.primary,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.blueAccent.withValues(alpha: 0.3),
+                          color: colorScheme.primary.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Icon(
                           widget.nextMonthIcon,
-                          color: widget.iconColor,
+                          color: navIconColor,
                           size: isMinimal ? 20 : 24,
                         ),
                       ),
@@ -930,14 +954,14 @@ class _WeekCalendarState extends State<WeekCalendar> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.center,
-                children: const [
+                children: [
                   Text(
                     "Prev Month",
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 8,
                       fontWeight: FontWeight.w600,
-                      color: Colors.black45,
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   ),
                   Text(
@@ -946,7 +970,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                     style: TextStyle(
                       fontSize: 8,
                       fontWeight: FontWeight.w600,
-                      color: Colors.black45,
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -960,6 +984,8 @@ class _WeekCalendarState extends State<WeekCalendar> {
   @override
   Widget build(BuildContext context) {
     final today = _today();
+    final colorScheme = Theme.of(context).colorScheme;
+    final navIconColor = widget.iconColor ?? colorScheme.onSurfaceVariant;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.start,
@@ -977,15 +1003,15 @@ class _WeekCalendarState extends State<WeekCalendar> {
             children: [
               // previous week button
               SInkButton(
-                color: Colors.blueAccent,
+                color: colorScheme.primary,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.blueAccent.withValues(alpha: 0.1),
+                    color: colorScheme.primary.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(2),
                   ),
                   child: Icon(
                     Icons.skip_previous_outlined,
-                    color: widget.iconColor,
+                    color: navIconColor,
                     size: 16,
                   ),
                 ),
@@ -1094,11 +1120,14 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                                             ? FontWeight.bold
                                                             : null,
                                                         color: isSelected
-                                                            ? widget
-                                                                  .calendarStyle
-                                                                  .activeDayColor
-                                                                  .darken(0.2)
-                                                            : null,
+                                                            ? colorScheme
+                                                                  .primary
+                                                            : (widget
+                                                                      .calendarStyle
+                                                                      .dayNameStyle
+                                                                      .color ??
+                                                                  colorScheme
+                                                                      .onSurfaceVariant),
                                                       ),
                                                   maxLines: 1,
                                                   overflow:
@@ -1141,17 +1170,17 @@ class _WeekCalendarState extends State<WeekCalendar> {
                 ),
               ),
 
-              // previous week button
+              // next week button
               SInkButton(
-                color: Colors.blueAccent,
+                color: colorScheme.primary,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.blueAccent.withValues(alpha: 0.1),
+                    color: colorScheme.primary.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(2),
                   ),
                   child: Icon(
                     Icons.skip_next_outlined,
-                    color: widget.iconColor,
+                    color: navIconColor,
                     size: 16,
                   ),
                 ),

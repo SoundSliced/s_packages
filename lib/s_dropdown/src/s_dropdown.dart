@@ -1178,7 +1178,7 @@ class _SDropdownState extends State<SDropdown> {
 
   Widget _buildDropdownButton() {
     final SDropdownDecoration effectiveDecoration = SDropdownDecoration
-        .defaultDecoration
+        .defaultFor(context)
         .merge(widget.decoration);
 
     final SDropdownDecoration finalDecoration = effectiveDecoration.copyWith(
@@ -1263,7 +1263,11 @@ class _SDropdownState extends State<SDropdown> {
                   child: Center(
                     child:
                         widget.clearButtonIcon ??
-                        const Icon(Icons.close, size: 12, color: Colors.red),
+                        Icon(
+                          Icons.close,
+                          size: 12,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                   ),
                 ),
               )
@@ -1285,7 +1289,7 @@ class _SDropdownState extends State<SDropdown> {
 
   Widget _buildOverlay(Size buttonSize) {
     final SDropdownDecoration effectiveDecoration = SDropdownDecoration
-        .defaultDecoration
+        .defaultFor(context)
         .merge(widget.decoration);
 
     final SDropdownDecoration finalDecoration = effectiveDecoration.copyWith(
