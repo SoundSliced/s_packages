@@ -1,3 +1,9 @@
+## 8.0.6
+
+### Enhancements
+
+- `SSideBarItem` accepts an optional `identifier`. It is exposed as the semantics `identifier` of the item, so automation and agent tooling can address a sidebar item by a stable name. It has no visual effect when omitted.
+
 ## 8.0.5
 
 ### Enhancements

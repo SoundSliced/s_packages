@@ -424,6 +424,7 @@ class _SSideBarState extends State<SSideBar> {
                                       ? Pad(top: widget.compactMode ? 14 : 20)
                                       : Pad.zero,
                                   child: _SideBarItemWidget(
+                                    identifier: item.identifier,
                                     itemIndex: index,
                                     selectedItemIndex: selectedItemIndex,
                                     textStyle: widget.textStyle,
@@ -707,6 +708,7 @@ class _SSideBarState extends State<SSideBar> {
 }
 
 class _SideBarItemWidget extends StatefulWidget {
+  final String? identifier;
   final IconData icon;
   final String text;
   final bool minimize;
@@ -743,6 +745,7 @@ class _SideBarItemWidget extends StatefulWidget {
   final Color dividerColor;
 
   const _SideBarItemWidget({
+    this.identifier,
     required this.icon,
     required this.text,
     required this.minimize,
@@ -1018,6 +1021,7 @@ class _SideBarItemWidgetState extends State<_SideBarItemWidget> {
     );
 
     content = Semantics(
+      identifier: widget.identifier,
       button: true,
       selected: isSelected,
       label: widget.tooltip ?? widget.text,
@@ -1138,6 +1142,9 @@ enum SideBarMinimizeButtonStyle {
 }
 
 class SSideBarItem {
+  /// Stable identifier for automation and agent tooling (exposed as semantics
+  /// `identifier`). Optional; has no visual effect.
+  final String? identifier;
   final IconData iconSelected;
   final IconData? iconUnselected;
   final String title;
@@ -1152,6 +1159,7 @@ class SSideBarItem {
 
   /// Creates a sidebar item with optional tooltip, badge, and tap callback.
   SSideBarItem({
+    this.identifier,
     required this.iconSelected,
     required this.title,
     this.iconUnselected,
@@ -1167,7 +1175,8 @@ class SSideBarItem {
   /// Creates a section header item. Section headers display small, uppercase,
   /// muted text, are not interactive, and do not show icons.
   SSideBarItem.header({required this.title, this.tooltip})
-    : iconSelected = Icons.linear_scale, // Dummy icon
+    : identifier = null,
+      iconSelected = Icons.linear_scale, // Dummy icon
       iconUnselected = null,
       badgeText = null,
       badgeColor = null,
@@ -1178,7 +1187,8 @@ class SSideBarItem {
 
   /// Creates a horizontal divider item to separate sections.
   SSideBarItem.divider({this.badgeText, this.badgeColor, this.badgeTextStyle})
-    : iconSelected = Icons.linear_scale, // Dummy icon
+    : identifier = null,
+      iconSelected = Icons.linear_scale, // Dummy icon
       title = '',
       iconUnselected = null,
       tooltip = null,
