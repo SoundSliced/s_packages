@@ -179,7 +179,8 @@ class BubbleLabelExampleScreen extends StatelessWidget {
                             ),
                           ),
                           bubbleColor: Colors.teal,
-                          backgroundOverlayLayerOpacity: 0.0,                        ),
+                          backgroundOverlayLayerOpacity: 0.0,
+                        ),
                         animate: true,
                       );
                     },

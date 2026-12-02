@@ -1177,9 +1177,8 @@ class _SDropdownState extends State<SDropdown> {
   }
 
   Widget _buildDropdownButton() {
-    final SDropdownDecoration effectiveDecoration = SDropdownDecoration
-        .defaultFor(context)
-        .merge(widget.decoration);
+    final SDropdownDecoration effectiveDecoration =
+        SDropdownDecoration.defaultFor(context).merge(widget.decoration);
 
     final SDropdownDecoration finalDecoration = effectiveDecoration.copyWith(
       closedFillColor:
@@ -1288,9 +1287,8 @@ class _SDropdownState extends State<SDropdown> {
   }
 
   Widget _buildOverlay(Size buttonSize) {
-    final SDropdownDecoration effectiveDecoration = SDropdownDecoration
-        .defaultFor(context)
-        .merge(widget.decoration);
+    final SDropdownDecoration effectiveDecoration =
+        SDropdownDecoration.defaultFor(context).merge(widget.decoration);
 
     final SDropdownDecoration finalDecoration = effectiveDecoration.copyWith(
       overlayHeight: widget.overlayHeight ?? effectiveDecoration.overlayHeight,

@@ -776,8 +776,8 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                             .calendarStyle
                                             .monthHeaderStyle
                                             .copyWith(
-                                              color: colorScheme
-                                                  .onSurfaceVariant,
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
                                               fontSize: 12,
                                               fontWeight: FontWeight.normal,
                                             ),

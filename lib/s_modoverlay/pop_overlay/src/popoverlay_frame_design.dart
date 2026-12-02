@@ -716,10 +716,7 @@ class _PopOverlayContainerState extends State<_PopOverlayContainer> {
       width: widget.width,
       decoration: BoxDecoration(
         color: widget.frameColor ?? colorScheme.surface,
-        border: Border.all(
-          color: colorScheme.outlineVariant,
-          width: 1,
-        ),
+        border: Border.all(color: colorScheme.outlineVariant, width: 1),
         borderRadius:
             widget.borderRadius ??
             BorderRadius.circular(_PopOverlayContainer._borderRadius),

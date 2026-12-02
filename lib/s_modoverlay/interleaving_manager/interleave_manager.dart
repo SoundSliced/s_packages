@@ -347,9 +347,7 @@ class OverlayInterleaveManager {
 
     _layers = next;
     _syncEntries(forceToFront: false);
-    _debugInterleaveLog(
-      'unregisterWhere order=${_formatLayerOrder(_layers)}',
-    );
+    _debugInterleaveLog('unregisterWhere order=${_formatLayerOrder(_layers)}');
   }
 
   /// Quick membership check by id.
@@ -400,7 +398,8 @@ class OverlayInterleaveManager {
       _pendingBringContext = context;
     }
 
-    final safeContext = _validContext(context) ?? _validContext(_pendingBringContext);
+    final safeContext =
+        _validContext(context) ?? _validContext(_pendingBringContext);
     final resolvedNow = resolveRootOverlay(safeContext);
     if (resolvedNow != null && resolvedNow.mounted) {
       if (_overlayState != null && !identical(_overlayState, resolvedNow)) {
@@ -555,8 +554,8 @@ class OverlayInterleaveManager {
     final staleOverlayState = _overlayState;
     final overlayState =
         (staleOverlayState != null && staleOverlayState.mounted)
-            ? staleOverlayState
-            : resolveRootOverlay(safeContext);
+        ? staleOverlayState
+        : resolveRootOverlay(safeContext);
     if (overlayState == null || !overlayState.mounted) {
       _resetOverlayState();
       ensureInstalled(context: safeContext);
@@ -610,7 +609,9 @@ class OverlayInterleaveManager {
       );
     }
 
-    final desiredOrder = _layers.map((layer) => layer.id).toList(growable: false);
+    final desiredOrder = _layers
+        .map((layer) => layer.id)
+        .toList(growable: false);
 
     if (desiredOrder.isEmpty) {
       _mountedOrder = <String>[];

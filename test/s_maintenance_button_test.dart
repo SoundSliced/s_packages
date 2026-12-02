@@ -26,10 +26,7 @@ void main() {
         builder: (context, child) => Modal.appBuilder(context, child!),
         home: Scaffold(
           body: Center(
-            child: SMaintenanceButton(
-              showConfirmation: true,
-              onTap: onTap,
-            ),
+            child: SMaintenanceButton(showConfirmation: true, onTap: onTap),
           ),
         ),
       ),

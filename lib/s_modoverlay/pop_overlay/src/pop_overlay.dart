@@ -1344,9 +1344,8 @@ class PopOverlay {
           b.value.activationOrder,
         );
         if (byOrder != 0) return byOrder;
-        final byLevel = _effectiveStackLevel(
-          a.value,
-        ).compareTo(_effectiveStackLevel(b.value));
+        final byLevel = _effectiveStackLevel(a.value)
+            .compareTo(_effectiveStackLevel(b.value));
         if (byLevel != 0) return byLevel;
         return a.key.compareTo(b.key);
       }
@@ -1554,9 +1553,7 @@ class _PopOverlayBootstrapperEntry extends StatelessWidget {
               return IgnorePointer(
                 ignoring: true,
                 child: EscapeKeyHandler(
-                  child: SizedBox.expand(
-                    key: PopOverlay._overlayAreaKey,
-                  ),
+                  child: SizedBox.expand(key: PopOverlay._overlayAreaKey),
                 ),
               );
             }

@@ -60,36 +60,37 @@ void main() {
     expect(find.text('beta'), findsOneWidget);
   });
 
-  testWidgets('SDropdown menu in a PopOverlay pop stays open after a snackbar', (
-    tester,
-  ) async {
-    late BuildContext ctx;
-    await tester.pumpWidget(
-      _app((BuildContext c) {
-        ctx = c;
-        return const SizedBox.shrink();
-      }),
-    );
+  testWidgets(
+    'SDropdown menu in a PopOverlay pop stays open after a snackbar',
+    (tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _app((BuildContext c) {
+          ctx = c;
+          return const SizedBox.shrink();
+        }),
+      );
 
-    PopOverlay.addPop(
-      PopOverlayContent(
-        id: 'sdropdown-host-pop',
-        widget: const Material(child: _dropdown),
-      ),
-      context: ctx,
-    );
-    await tester.pumpAndSettle();
+      PopOverlay.addPop(
+        PopOverlayContent(
+          id: 'sdropdown-host-pop',
+          widget: const Material(child: _dropdown),
+        ),
+        context: ctx,
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(SDropdown));
-    await tester.pumpAndSettle();
-    expect(find.text('beta'), findsOneWidget);
+      await tester.tap(find.byType(SDropdown));
+      await tester.pumpAndSettle();
+      expect(find.text('beta'), findsOneWidget);
 
-    Modal.showSnackbar(
-      context: ctx,
-      text: 'snack-probe',
-      position: Alignment.center,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('beta'), findsOneWidget);
-  });
+      Modal.showSnackbar(
+        context: ctx,
+        text: 'snack-probe',
+        position: Alignment.center,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('beta'), findsOneWidget);
+    },
+  );
 }

@@ -6,7 +6,9 @@ import 'package:s_packages/s_glow/src/glow2.dart';
 // and draw again. On the skwasm web renderer that freed a native path still in
 // use and froze the page. This pumps several repaints with multiple glows.
 void main() {
-  testWidgets('Glow2 with several rings repaints without error', (tester) async {
+  testWidgets('Glow2 with several rings repaints without error', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const Directionality(
         textDirection: TextDirection.ltr,

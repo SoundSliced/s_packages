@@ -6011,7 +6011,8 @@ class _InterleavedModalBarrier extends StatelessWidget {
 
     final double targetOpacity =
         (isVisualOwner && !isDismissing && hasVisibleBarrier) ? 1.0 : 0.0;
-    final bool canInterceptTaps = shouldCaptureTaps && isTapOwner && !isDismissing;
+    final bool canInterceptTaps =
+        shouldCaptureTaps && isTapOwner && !isDismissing;
 
     final barrierChild = TweenAnimationBuilder<double>(
       tween: Tween<double>(end: targetOpacity),

@@ -373,8 +373,11 @@ class _DismissBarrier extends StatelessWidget {
   Widget build(BuildContext context) {
     final barrierColor =
         popContent.dismissBarrierColor ?? Colors.black.withValues(alpha: 0.4);
-    final double targetOpacity = (renderVisualBarrier && !isExiting) ? 1.0 : 0.0;
-    final bool canInterceptTaps = PopOverlay.isActive && isTapOwner && !isExiting;
+    final double targetOpacity = (renderVisualBarrier && !isExiting)
+        ? 1.0
+        : 0.0;
+    final bool canInterceptTaps =
+        PopOverlay.isActive && isTapOwner && !isExiting;
 
     final visualSurface = TweenAnimationBuilder<double>(
       tween: Tween<double>(end: targetOpacity),
@@ -386,9 +389,7 @@ class _DismissBarrier extends StatelessWidget {
         }
         return Opacity(opacity: opacity, child: child);
       },
-      child: SizedBox.expand(
-        child: ColoredBox(color: barrierColor),
-      ),
+      child: SizedBox.expand(child: ColoredBox(color: barrierColor)),
     );
 
     if (!canInterceptTaps) {

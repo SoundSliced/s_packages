@@ -123,9 +123,6 @@ class _MobileBubbleLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Long press is wired by SButton itself; this only adds mouse hover.
-    return _BubbleHoverRegion(
-      content: widget.bubbleLabelContent,
-      child: child,
-    );
+    return _BubbleHoverRegion(content: widget.bubbleLabelContent, child: child);
   }
 }
