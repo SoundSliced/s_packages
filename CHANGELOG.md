@@ -1,3 +1,9 @@
+## 8.0.7
+
+### Fixes
+
+- `SSpreadsheetHorizontalScrollButtons` no longer overflows when its slot is narrower than the two default buttons (about 60 px). The pair is scaled down to fit (`FittedBox`). Slots wide enough keep the spread-out layout, and a custom `buttonBuilder` keeps its original layout. This removes a 31 px RenderFlex overflow in the scheduler grid at a 320 px phone width.
+
 ## 8.0.6
 
 ### Enhancements

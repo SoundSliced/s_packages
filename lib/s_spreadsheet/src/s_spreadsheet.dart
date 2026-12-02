@@ -372,35 +372,54 @@ class SSpreadsheetHorizontalScrollButtons extends StatelessWidget {
                   );
                 }
 
-                return Row(
-                  mainAxisAlignment: mainAxisAlignment,
-                  crossAxisAlignment: crossAxisAlignment,
-                  children: [
-                    buttonBuilder?.call(
-                          context,
-                          isLeft: true,
-                          isEnabled: leftEnabled,
-                          onTap: leftOnTap,
-                        ) ??
-                        _defaultButton(
-                          context,
-                          isLeft: true,
-                          isEnabled: leftEnabled,
-                          onTap: leftOnTap,
+                final buttons = <Widget>[
+                  buttonBuilder?.call(
+                        context,
+                        isLeft: true,
+                        isEnabled: leftEnabled,
+                        onTap: leftOnTap,
+                      ) ??
+                      _defaultButton(
+                        context,
+                        isLeft: true,
+                        isEnabled: leftEnabled,
+                        onTap: leftOnTap,
+                      ),
+                  buttonBuilder?.call(
+                        context,
+                        isLeft: false,
+                        isEnabled: rightEnabled,
+                        onTap: rightOnTap,
+                      ) ??
+                      _defaultButton(
+                        context,
+                        isLeft: false,
+                        isEnabled: rightEnabled,
+                        onTap: rightOnTap,
+                      ),
+                ];
+
+                // The default buttons are 30 px wide each. In a slot narrower than
+                // both, scale the pair down instead of overflowing the row.
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final tooNarrow = buttonBuilder == null &&
+                        constraints.maxWidth < 2 * 30;
+                    if (tooNarrow) {
+                      return FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: buttons,
                         ),
-                    buttonBuilder?.call(
-                          context,
-                          isLeft: false,
-                          isEnabled: rightEnabled,
-                          onTap: rightOnTap,
-                        ) ??
-                        _defaultButton(
-                          context,
-                          isLeft: false,
-                          isEnabled: rightEnabled,
-                          onTap: rightOnTap,
-                        ),
-                  ],
+                      );
+                    }
+                    return Row(
+                      mainAxisAlignment: mainAxisAlignment,
+                      crossAxisAlignment: crossAxisAlignment,
+                      children: buttons,
+                    );
+                  },
                 );
               },
             ),
