@@ -1,29 +1,63 @@
-// Regression tests for OverlayInterleaveManager's entry bookkeeping.
-//
-// The manager decided whether a layer's entry still had to be detached from the
-// target Overlay by reading `OverlayEntry.mounted`. That flag only turns true
-// once the Overlay has rebuilt, so an entry inserted *earlier in the same frame*
-// looked unattached while it was already in the overlay's entry list; the
-// restack then inserted it a second time and Flutter threw
-// "The specified entry is already present in the target Overlay"
-// (widgets/overlay.dart, _debugCanInsertEntry).
-//
-// Two layer changes in a single frame is the normal case in a real app - a
-// snackbar landing while a pop/modal layer is added or removed - so the crash
-// was reachable from ordinary flows, not just from misuse.
-import 'package:material_ui/material_ui.dart';
+// Regression and behavior tests for s_modoverlay's OverlayInterleaveManager,
+// activation-order layering, per-layer dismiss barriers, and Escape handling.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:s_packages/s_modoverlay/interleaving_manager/interleave_manager.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:s_packages/s_modoverlay/pop_overlay/src/escape_key_listener.dart';
+import 'package:s_packages/s_packages.dart';
+
+class _StatefulProbe extends StatefulWidget {
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+
+  const _StatefulProbe({
+    super.key,
+    required this.onInit,
+    required this.onDispose,
+  });
+
+  @override
+  State<_StatefulProbe> createState() => _StatefulProbeState();
+}
+
+class _StatefulProbeState extends State<_StatefulProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 10, height: 10);
+}
 
 void main() {
-  setUp(OverlayInterleaveManager.teardownHost);
-  tearDown(OverlayInterleaveManager.teardownHost);
+  setUp(() {
+    OverlayInterleaveManager.enabled = true;
+    OverlayInterleaveManager.teardownHost();
+    PopOverlay.clearAll();
+    Modal.dismissAll();
+    EscapeKeyHandler.removeGlobalHandler();
+  });
 
-  /// Pumps a host app and returns a context that sits inside its root Overlay.
+  tearDown(() {
+    PopOverlay.clearAll();
+    Modal.dismissAll();
+    OverlayInterleaveManager.teardownHost();
+    EscapeKeyHandler.removeGlobalHandler();
+  });
+
+  /// Pumps a host app with Modal.appBuilder and returns a context inside the root Overlay.
   Future<BuildContext> pumpHost(WidgetTester tester) async {
     late BuildContext hostContext;
     await tester.pumpWidget(
       MaterialApp(
+        builder: Modal.appBuilder,
         home: Builder(
           builder: (BuildContext context) {
             hostContext = context;
@@ -43,8 +77,6 @@ void main() {
     (WidgetTester tester) async {
       final BuildContext context = await pumpHost(tester);
 
-      // No pump between the two registrations: the second call restacks while
-      // the first entry is in the Overlay but not mounted yet.
       expect(() {
         OverlayInterleaveManager.registerLayer(
           id: 'a',
@@ -89,11 +121,6 @@ void main() {
       }
 
       register();
-      // Removed before the Overlay ever built the entry, then registered again
-      // in the same frame. The first entry has to be detached with it - its id
-      // is out of the layer list while the entry itself is still attached, so
-      // `mounted` cannot see it and it would keep rendering the re-registered
-      // layer a second time.
       OverlayInterleaveManager.unregisterLayer('a');
       register();
 
@@ -101,6 +128,197 @@ void main() {
 
       expect(find.byKey(const ValueKey<String>('marker-a')), findsOneWidget);
       expect(builds, 1, reason: 'a stale entry builds a second copy');
+    },
+  );
+
+  testWidgets(
+    'adding a new layer on top preserves mounted State of lower layers',
+    (WidgetTester tester) async {
+      final BuildContext context = await pumpHost(tester);
+      int initCount = 0;
+      int disposeCount = 0;
+
+      OverlayInterleaveManager.registerLayer(
+        id: 'pop:base',
+        activationOrder: 1,
+        stackLevel: 100,
+        hasBarrier: true,
+        context: context,
+        builder: () => _StatefulProbe(
+          key: const ValueKey('probe-base'),
+          onInit: () => initCount++,
+          onDispose: () => disposeCount++,
+        ),
+      );
+      await tester.pump();
+      expect(initCount, 1);
+      expect(disposeCount, 0);
+
+      // Register a higher layer on top — must NOT detach/recreate the base layer.
+      OverlayInterleaveManager.registerLayer(
+        id: 'dialog:top',
+        activationOrder: 2,
+        stackLevel: 200,
+        hasBarrier: true,
+        context: context,
+        builder: () => layerMarker('top'),
+      );
+      await tester.pump();
+
+      expect(initCount, 1, reason: 'lower layer state must not be recreated');
+      expect(disposeCount, 0, reason: 'lower layer state must not be disposed');
+    },
+  );
+
+  testWidgets(
+    'barrier ownership ignores non-barrier & invisible layers and hands off smoothly on exit',
+    (WidgetTester tester) async {
+      final BuildContext context = await pumpHost(tester);
+
+      OverlayInterleaveManager.registerLayer(
+        id: 'pop:a',
+        activationOrder: 1,
+        stackLevel: 100,
+        hasBarrier: true,
+        context: context,
+        builder: () => layerMarker('a'),
+      );
+      OverlayInterleaveManager.registerLayer(
+        id: 'dialog:b',
+        activationOrder: 2,
+        stackLevel: 200,
+        hasBarrier: true,
+        context: context,
+        builder: () => layerMarker('b'),
+      );
+      // External dropdown/context-menu layer (hasBarrier defaults to false).
+      OverlayInterleaveManager.registerLayer(
+        id: 's_dropdown:menu',
+        activationOrder: 3,
+        stackLevel: 0,
+        context: context,
+        builder: () => layerMarker('dropdown'),
+      );
+      // Invisible pop above dialog:b.
+      OverlayInterleaveManager.registerLayer(
+        id: 'pop:hidden',
+        activationOrder: 4,
+        stackLevel: 100,
+        hasBarrier: true,
+        isVisible: false,
+        context: context,
+        builder: () => layerMarker('hidden'),
+      );
+
+      await tester.pump();
+
+      // dialog:b must still own both visual and tap barriers.
+      expect(OverlayInterleaveManager.visualBarrierOwnerLayerId, 'dialog:b');
+      expect(OverlayInterleaveManager.tapBarrierOwnerLayerId, 'dialog:b');
+
+      // When dialog:b begins exiting, visual & tap ownership immediately hand
+      // off/in to pop:a underneath.
+      OverlayInterleaveManager.updateLayerState('dialog:b', isExiting: true);
+      expect(OverlayInterleaveManager.visualBarrierOwnerLayerId, 'pop:a');
+      expect(OverlayInterleaveManager.tapBarrierOwnerLayerId, 'pop:a');
+
+      // When pop:a is the last remaining barrier layer and starts exiting,
+      // visual owner stays on pop:a so its barrier can fade out cleanly.
+      OverlayInterleaveManager.unregisterLayer('dialog:b');
+      OverlayInterleaveManager.updateLayerState('pop:a', isExiting: true);
+      expect(OverlayInterleaveManager.visualBarrierOwnerLayerId, 'pop:a');
+      expect(OverlayInterleaveManager.tapBarrierOwnerLayerId, isNull);
+    },
+  );
+
+  testWidgets(
+    'Modal.dismissAll preserves active PopOverlay and external layers',
+    (WidgetTester tester) async {
+      final BuildContext context = await pumpHost(tester);
+
+      PopOverlay.addPop(
+        PopOverlayContent(
+          id: 'keep_pop',
+          shouldAnimatePopup: false,
+          widget: const Text('Keep Pop'),
+        ),
+        context: context,
+      );
+      OverlayInterleaveManager.registerLayer(
+        id: 's_dropdown:keep',
+        activationOrder: OverlayActivationOrder.next(),
+        stackLevel: 0,
+        context: context,
+        builder: () => layerMarker('dropdown-keep'),
+      );
+      Modal.show(
+        id: 'temp_dialog',
+        modalType: ModalType.dialog,
+        builder: () => const Text('Temp Dialog'),
+      );
+      await tester.pump();
+
+      expect(OverlayInterleaveManager.containsLayer('pop:keep_pop'), isTrue);
+      expect(OverlayInterleaveManager.containsLayer('s_dropdown:keep'), isTrue);
+      expect(
+        OverlayInterleaveManager.layers.any((l) => l.id.startsWith('dialog:')),
+        isTrue,
+      );
+
+      Modal.dismissAll();
+      await tester.pump();
+
+      expect(
+        OverlayInterleaveManager.layers.any((l) => l.id.startsWith('dialog:')),
+        isFalse,
+      );
+      expect(OverlayInterleaveManager.containsLayer('pop:keep_pop'), isTrue);
+      expect(OverlayInterleaveManager.containsLayer('s_dropdown:keep'), isTrue);
+      expect(find.text('Keep Pop'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Escape key dismisses topmost interleaved Modal or PopOverlay in activation order',
+    (WidgetTester tester) async {
+      final BuildContext context = await pumpHost(tester);
+
+      PopOverlay.addPop(
+        PopOverlayContent(
+          id: 'base_pop',
+          shouldAnimatePopup: false,
+          widget: const Text('Base Pop'),
+        ),
+        context: context,
+      );
+      await tester.pump();
+
+      Modal.show(
+        id: 'top_dialog',
+        modalType: ModalType.dialog,
+        isDismissable: true,
+        builder: () => const Text('Top Dialog'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(PopOverlay.isActiveById('base_pop'), isTrue);
+      expect(Modal.isDialogActive, isTrue);
+
+      // First Escape dismisses the topmost Modal (not the PopOverlay underneath).
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(Modal.isDialogActive, isFalse);
+      expect(PopOverlay.isActiveById('base_pop'), isTrue);
+
+      // Second Escape dismisses the PopOverlay now on top.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(PopOverlay.isActiveById('base_pop'), isFalse);
     },
   );
 }

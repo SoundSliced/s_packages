@@ -248,43 +248,42 @@ class _AnimatedVisibilityWrapperState
   // Assemble blur, barrier, and popup content layers.
   Widget build(BuildContext context) {
     final currentLayerId = 'pop:${widget.popContent.id}';
-    final visualOwnerLayerId = OverlayInterleaveManager.enabled
-        ? OverlayInterleaveManager.topBarrierOwnerLayerId(
-            preferredPrefixes: const [],
-            preferOldest: false,
-          )
-        : currentLayerId;
-    final tapOwnerLayerId = OverlayInterleaveManager.enabled
-        ? OverlayInterleaveManager.topBarrierOwnerLayerId(
-            preferredPrefixes: const [],
-            preferOldest: false,
-          )
-        : currentLayerId;
-    final isVisualBarrierOwner = visualOwnerLayerId == currentLayerId;
-    final isTapBarrierOwner = tapOwnerLayerId == currentLayerId;
-    final shouldBuildBarrier = isVisualBarrierOwner || isTapBarrierOwner;
+    final isVisualBarrierOwner = OverlayInterleaveManager.enabled
+        ? OverlayInterleaveManager.visualBarrierOwnerLayerId == currentLayerId
+        : true;
+    final isTapBarrierOwner = OverlayInterleaveManager.enabled
+        ? OverlayInterleaveManager.tapBarrierOwnerLayerId == currentLayerId
+        : true;
+    final hasBarrier = PopOverlay._popHasBarrier(widget.popContent);
 
     return Offstage(
       offstage: _shouldBeOffstage,
       child: Stack(
         children: [
           // Background blur effect only if specified and overlay is visible
-          if (widget.popContent.shouldBlurBackground &&
-              !widget.isInvisible &&
-              isVisualBarrierOwner)
+          if (widget.popContent.shouldBlurBackground && !widget.isInvisible)
             OnBuilder(
               listenTo: widget.popContent.animationController,
               builder: () {
                 final isExiting = widget.popContent.animationController.state;
-                return _BlurBackground(
-                  popContent: widget.popContent,
-                  isExiting: isExiting,
+                return IgnorePointer(
+                  ignoring: true,
+                  child: AnimatedOpacity(
+                    opacity: (isVisualBarrierOwner && !isExiting) ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.fastEaseInToSlowEaseOut,
+                    child: _BlurBackground(
+                      popContent: widget.popContent,
+                      isExiting: isExiting || !isVisualBarrierOwner,
+                    ),
+                  ),
                 );
               },
             ),
 
-          // Dismissable barrier only if overlay is visible
-          if (!widget.isInvisible && shouldBuildBarrier)
+          // Individual dismiss barrier kept mounted in this layer's Stack so
+          // hand-off (fade out) and hand-in (fade in) cross-fade smoothly.
+          if (!widget.isInvisible && hasBarrier)
             OnBuilder(
               listenTo: widget.popContent.animationController,
               builder: () {
@@ -342,7 +341,7 @@ class _BlurBackground extends StatelessWidget {
   }
 }
 
-/// Optimized dismiss barrier component
+/// Optimized dismiss barrier component with smooth cross-fade hand-off / hand-in.
 class _DismissBarrier extends StatelessWidget {
   final PopOverlayContent popContent;
   final bool isExiting;
@@ -356,51 +355,50 @@ class _DismissBarrier extends StatelessWidget {
     required this.renderVisualBarrier,
   });
 
+  void _handleBarrierTap() {
+    _debugPopOverlayLog(
+      'barrier tapped id=${popContent.id} shouldDismiss=${popContent.shouldDismissOnBackgroundTap}',
+    );
+    if (popContent.shouldDismissOnBackgroundTap) {
+      if (popContent.shouldMakeInvisibleOnDismiss) {
+        PopOverlay._makePopOverlayInvisible(popContent);
+      } else {
+        PopOverlay.removePop(popContent.id);
+      }
+    }
+  }
+
   @override
-  // Build the tap-to-dismiss barrier with fade animation.
+  // Build the tap-to-dismiss barrier with smooth fade-in / fade-out handoff.
   Widget build(BuildContext context) {
-    return SInkButton(
-      color: renderVisualBarrier
-          ? (popContent.dismissBarrierColor
-                    ?.withValues(alpha: 0.8)
-                    .darken(0.2) ??
-                Colors.lightBlueAccent)
-          : Colors.transparent,
-      scaleFactor: 1,
-      onTap: PopOverlay.isActive && isTapOwner
-          ? (pos) {
-              // Barrier tap respects shouldDismissOnBackgroundTap.
-              _debugPopOverlayLog(
-                'barrier tapped id=${popContent.id} shouldDismiss=${popContent.shouldDismissOnBackgroundTap}',
-              );
-              if (popContent.shouldDismissOnBackgroundTap) {
-                if (popContent.shouldMakeInvisibleOnDismiss) {
-                  PopOverlay._makePopOverlayInvisible(popContent);
-                } else {
-                  PopOverlay.removePop(popContent.id);
-                }
-              }
-            }
-          : null,
-      child:
-          SizedBox.expand(
-            child: ColoredBox(
-              color: renderVisualBarrier
-                  ? (popContent.dismissBarrierColor ??
-                        Colors.black.withValues(alpha: 0.4))
-                  : Colors.transparent,
-            ),
-          ).animate(
-            // key: ValueKey("Barrier-${popContent.id}-$isExiting"),
-            effects: [
-              FadeEffect(
-                duration: isExiting ? 0.8.sec : 1.0.sec,
-                begin: isExiting ? 1 : 0,
-                end: isExiting ? 0 : 1,
-                curve: Curves.fastEaseInToSlowEaseOut,
-              ),
-            ],
-          ),
+    final barrierColor =
+        popContent.dismissBarrierColor ?? Colors.black.withValues(alpha: 0.4);
+    final double targetOpacity = (renderVisualBarrier && !isExiting) ? 1.0 : 0.0;
+    final bool canInterceptTaps = PopOverlay.isActive && isTapOwner && !isExiting;
+
+    final visualSurface = TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: targetOpacity),
+      duration: Duration(milliseconds: isExiting ? 220 : 250),
+      curve: Curves.fastEaseInToSlowEaseOut,
+      builder: (context, opacity, child) {
+        if (opacity <= 0.001) {
+          return const SizedBox.expand();
+        }
+        return Opacity(opacity: opacity, child: child);
+      },
+      child: SizedBox.expand(
+        child: ColoredBox(color: barrierColor),
+      ),
+    );
+
+    if (!canInterceptTaps) {
+      return IgnorePointer(ignoring: true, child: visualSurface);
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _handleBarrierTap,
+      child: visualSurface,
     );
   }
 }

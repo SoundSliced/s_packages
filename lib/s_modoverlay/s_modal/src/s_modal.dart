@@ -186,6 +186,31 @@ void _debugModalSnapshot(String source, {String? note}) {
 /// Tracks if a dialog dismissal is in progress
 final _dialogDismissingNotifier = RM.inject<bool>(() => false);
 
+/// Tracks which specific dialog IDs are currently dismissing so interleaved
+/// dialog layers only animate out the dialog actually being dismissed.
+final _dialogDismissingIdsNotifier = RM.inject<Set<String>>(() => <String>{});
+
+void _setDialogDismissing(String dialogId, bool isDismissing) {
+  final next = Set<String>.from(_dialogDismissingIdsNotifier.state);
+  if (isDismissing) {
+    next.add(dialogId);
+  } else {
+    next.remove(dialogId);
+  }
+  _dialogDismissingIdsNotifier.state = next;
+  _dialogDismissingNotifier.state = next.isNotEmpty;
+}
+
+bool _modalHasBarrier(_ModalContent content) {
+  final hasVisibleBarrier =
+      content.barrierColor.a > 0 || content.shouldBlurBackground;
+  final shouldCaptureTaps = _shouldCaptureModalBarrierTaps(
+    isDismissable: content.isDismissable,
+    blockBackgroundInteraction: content.blockBackgroundInteraction,
+  );
+  return hasVisibleBarrier || shouldCaptureTaps;
+}
+
 /// Tracks if a sheet dismissal is in progress
 /// Used for all sheet types: bottomSheet, topSheet, and sideSheet
 final _sheetDismissingNotifier = RM.inject<bool>(() => false);
@@ -256,13 +281,25 @@ void _clearAllSnackbarDismissing() {
   _snackbarDismissingNotifier.state = false;
 }
 
-/// Sorts dialog stack items from bottom to top using stack level then insertion order.
+/// Sorts dialog stack items from bottom to top.
+///
+/// In interleaved mode, matches [OverlayInterleaveManager] (activationOrder
+/// first, stackLevel tiebreaker) so controller order and Z-order stay aligned.
 void _sortDialogStack(List<_ModalContent> dialogs) {
-  // Stable sort by stack level then activation order.
   if (dialogs.length <= 1) return;
 
   final indexed = dialogs.asMap().entries.toList();
+  final sortByActivationFirst = OverlayInterleaveManager.enabled;
   indexed.sort((a, b) {
+    if (sortByActivationFirst) {
+      final byOrder = a.value.activationOrder.compareTo(
+        b.value.activationOrder,
+      );
+      if (byOrder != 0) return byOrder;
+      final byLevel = a.value.stackLevel.compareTo(b.value.stackLevel);
+      if (byLevel != 0) return byLevel;
+      return a.key.compareTo(b.key);
+    }
     final byLevel = a.value.stackLevel.compareTo(b.value.stackLevel);
     if (byLevel != 0) return byLevel;
     final byOrder = a.value.activationOrder.compareTo(b.value.activationOrder);
@@ -308,6 +345,8 @@ void _registerInterleavedDialogLayer(_ModalContent content) {
     id: _dialogInterleavedLayerId(content.uniqueId),
     activationOrder: content.activationOrder,
     stackLevel: content.stackLevel,
+    hasBarrier: _modalHasBarrier(content),
+    isExiting: _dialogDismissingIdsNotifier.state.contains(content.uniqueId),
     builder: () => _InterleavedDialogLayer(dialogId: content.uniqueId),
   );
 }
@@ -359,6 +398,8 @@ void _registerInterleavedCustomLayer(_ModalContent content) {
     id: _customInterleavedLayerId(content.uniqueId),
     activationOrder: content.activationOrder,
     stackLevel: content.stackLevel,
+    hasBarrier: _modalHasBarrier(content),
+    isExiting: _customDismissingIdNotifier.state == content.uniqueId,
     builder: () => _InterleavedCustomLayer(customId: content.uniqueId),
   );
 }
@@ -407,6 +448,8 @@ void _registerInterleavedSheetLayer(_ModalContent content) {
     id: _sheetInterleavedLayerId(content.uniqueId),
     activationOrder: content.activationOrder,
     stackLevel: content.stackLevel,
+    hasBarrier: _modalHasBarrier(content),
+    isExiting: _sheetDismissingIdNotifier.state == content.uniqueId,
     builder: () => _InterleavedSheetLayer(sheetId: content.uniqueId),
   );
 }
@@ -2544,8 +2587,14 @@ class Modal {
     for (final dialog in _dialogStackNotifier.state) {
       orders.add(dialog.activationOrder);
     }
+    for (final sheet in _sheetStackNotifier.state) {
+      orders.add(sheet.activationOrder);
+    }
     if (_sheetController.state != null) {
       orders.add(_sheetController.state!.activationOrder);
+    }
+    if (_customController.state != null) {
+      orders.add(_customController.state!.activationOrder);
     }
     if (_snackbarController.state != null) {
       orders.add(_snackbarController.state!.activationOrder);
@@ -2656,11 +2705,17 @@ class Modal {
     if (current == null) return false;
 
     final levels = <int>[];
+    for (final sheet in _sheetStackNotifier.state) {
+      levels.add(sheet.stackLevel);
+    }
     if (_sheetController.state != null) {
       levels.add(_sheetController.state!.stackLevel);
     }
     for (final dialog in _dialogStackNotifier.state) {
       levels.add(dialog.stackLevel);
+    }
+    if (_customController.state != null) {
+      levels.add(_customController.state!.stackLevel);
     }
     if (_activeModalController.state != null) {
       levels.add(_activeModalController.state!.stackLevel);
@@ -2672,7 +2727,13 @@ class Modal {
     }
 
     final top = levels.isEmpty ? current : levels.reduce(max);
-    return setStackLevel(id, top + max(step, 1));
+    if (!isModalActiveById(id)) return false;
+    updateParams(
+      id: id,
+      stackLevel: top + max(step, 1),
+      activationOrder: OverlayActivationOrder.next(),
+    );
+    return true;
   }
 
   /// Sends an active modal/snackbar below all current layers.
@@ -2681,11 +2742,17 @@ class Modal {
     if (current == null) return false;
 
     final levels = <int>[];
+    for (final sheet in _sheetStackNotifier.state) {
+      levels.add(sheet.stackLevel);
+    }
     if (_sheetController.state != null) {
       levels.add(_sheetController.state!.stackLevel);
     }
     for (final dialog in _dialogStackNotifier.state) {
       levels.add(dialog.stackLevel);
+    }
+    if (_customController.state != null) {
+      levels.add(_customController.state!.stackLevel);
     }
     if (_activeModalController.state != null) {
       levels.add(_activeModalController.state!.stackLevel);
@@ -2696,8 +2763,99 @@ class Modal {
       }
     }
 
+    var minOrder = OverlayActivationOrder.next();
+    for (final layer in OverlayInterleaveManager.layers) {
+      if (layer.activationOrder < minOrder) {
+        minOrder = layer.activationOrder;
+      }
+    }
+
     final bottom = levels.isEmpty ? current : levels.reduce(min);
-    return setStackLevel(id, bottom - max(step, 1));
+    if (!isModalActiveById(id)) return false;
+    updateParams(
+      id: id,
+      stackLevel: bottom - max(step, 1),
+      activationOrder: minOrder - 1,
+    );
+    return true;
+  }
+
+  /// Handles Escape key dismissal for a specific interleaved modal layer id
+  /// (`dialog:<id>`, `sheet:<id>`, or `custom:<id>`).
+  ///
+  /// Returns `true` if a matching active modal was found (whether or not it is
+  /// dismissable, so Escape stops at the topmost modal).
+  static bool handleEscapeKeyForLayer(String layerId) {
+    if (layerId.startsWith('dialog:')) {
+      final dialogId = layerId.substring(7);
+      for (final dialog in _dialogStackNotifier.state) {
+        if (dialog.uniqueId == dialogId || dialog.id == dialogId) {
+          if (dialog.isDismissable && !Modal.isDismissing) {
+            dismissDialog(id: dialog.uniqueId);
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (layerId.startsWith('sheet:')) {
+      final sheetId = layerId.substring(6);
+      for (final sheet in _sheetStackNotifier.state) {
+        if (sheet.uniqueId == sheetId || sheet.id == sheetId) {
+          if (sheet.isDismissable && !Modal.isDismissing) {
+            if (_sheetController.state?.uniqueId == sheet.uniqueId) {
+              dismissBottomSheet(id: sheet.uniqueId);
+            } else {
+              dismissById(sheet.uniqueId);
+            }
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (layerId.startsWith('custom:')) {
+      final customId = layerId.substring(7);
+      final activeCustom = _customController.state;
+      if (activeCustom != null &&
+          (activeCustom.uniqueId == customId || activeCustom.id == customId)) {
+        if (activeCustom.isDismissable && !Modal.isDismissing) {
+          dismissById(activeCustom.uniqueId);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  /// Handles Escape key dismissal in non-interleaved mode for the topmost modal.
+  static bool handleEscapeKey() {
+    if (_dialogStackNotifier.state.isNotEmpty) {
+      final top = _dialogStackNotifier.state.last;
+      if (top.isDismissable && !Modal.isDismissing) {
+        dismissDialog(id: top.uniqueId);
+      }
+      return true;
+    }
+    if (_sheetStackNotifier.state.isNotEmpty) {
+      final top = _sheetStackNotifier.state.last;
+      if (top.isDismissable && !Modal.isDismissing) {
+        dismissBottomSheet(id: top.uniqueId);
+      }
+      return true;
+    }
+    final activeCustom = _customController.state;
+    if (activeCustom != null) {
+      if (activeCustom.isDismissable && !Modal.isDismissing) {
+        dismissById(activeCustom.uniqueId);
+      }
+      return true;
+    }
+    return false;
   }
 
   //--------------------------------------------------//
@@ -2829,6 +2987,7 @@ class Modal {
   ///
   /// This method is used by both the new simplified API and legacy code.
   static void _showInternal(_ModalContent content, {BuildContext? context}) {
+    EscapeKeyHandler.ensureGlobalHandler();
     final modalContent = content;
     _debugWarnForModalStackLevel(
       level: modalContent.stackLevel,
@@ -3990,6 +4149,7 @@ class Modal {
     ModalWidgetBuilder? builder,
     String? builderId,
     int? stackLevel,
+    int? activationOrder,
     // Blur parameters
     double? blurAmount,
     bool? shouldBlurBackground,
@@ -4112,7 +4272,7 @@ class Modal {
       builder: builder ?? targetContent.builder,
       builderId: builderId ?? targetContent.builderId,
       stackLevel: nextStackLevel,
-      activationOrder: targetContent.activationOrder,
+      activationOrder: activationOrder ?? targetContent.activationOrder,
       // Blur parameters
       blurAmount: blurAmount ?? targetContent.blurAmount,
       shouldBlurBackground:
@@ -4319,10 +4479,17 @@ class Modal {
         _blurAmountNotifier.state = 0.0;
       }
 
-      // Purge any stale interleaved layers that survived their source dismiss.
-      if (OverlayInterleaveManager.layers.isNotEmpty) {
-        OverlayInterleaveManager.clearLayers();
-      }
+      // Purge only stale modoverlay layers that survived their source dismiss
+      // (preserving external layers such as s_context_menu, s_dropdown,
+      // bubble_label, or pop_this).
+      OverlayInterleaveManager.unregisterWhere(
+        (layerId) =>
+            layerId.startsWith('pop:') ||
+            layerId.startsWith('dialog:') ||
+            layerId.startsWith('sheet:') ||
+            layerId.startsWith('custom:') ||
+            layerId.startsWith('snackbar:'),
+      );
     });
   }
 
@@ -4593,10 +4760,14 @@ class Modal {
     addContent(_dialogController.state);
     addContent(_sheetController.state);
     addContent(_sideSheetController.state);
+    addContent(_customController.state);
     addContent(_snackbarController.state);
     addContent(_activeModalController.state);
     for (final dialog in _dialogStackNotifier.state) {
       addContent(dialog);
+    }
+    for (final sheet in _sheetStackNotifier.state) {
+      addContent(sheet);
     }
     for (final queue in _snackbarQueueNotifier.state.values) {
       for (final content in queue) {
@@ -4618,13 +4789,18 @@ class Modal {
     _snackbarRetryTimer = null;
 
     _dialogController.refresh();
+    _dialogDismissingIdsNotifier.state = <String>{};
     _dialogDismissingNotifier.state = false;
 
+    _sheetStackNotifier.state = <_ModalContent>[];
     _sheetController.refresh();
+    _sideSheetController.refresh();
     _unregisterAllInterleavedSheetLayers();
     _unregisterAllInterleavedCustomLayers(force: true);
     _customController.refresh();
     _sheetDismissingNotifier.state = false;
+    _sheetDismissingIdNotifier.state = null;
+    _customDismissingIdNotifier.state = null;
     _resetHeightCallback?.call();
     _modalSheetHeightNotifier.state = 0.0;
     _modalDragOffsetNotifier.state = 0.0;
@@ -4633,8 +4809,15 @@ class Modal {
     _dialogController.refresh();
     _dialogDismissingNotifier.state = false;
     _syncInterleavedDialogLayersWithStack();
-    OverlayInterleaveManager.unregisterWhere((id) => id.startsWith('dialog:'));
-    OverlayInterleaveManager.teardownHost();
+    // Unregister only modal-owned interleaved layers so active PopOverlay,
+    // SContextMenu, SDropdown, BubbleLabel, and PopThis layers remain intact.
+    OverlayInterleaveManager.unregisterWhere(
+      (id) =>
+          id.startsWith('dialog:') ||
+          id.startsWith('sheet:') ||
+          id.startsWith('custom:') ||
+          id.startsWith('snackbar:'),
+    );
 
     _activeModalController.refresh();
     _dismissModalAnimationController.state = false;
@@ -4760,7 +4943,11 @@ class Modal {
     );
 
     Modal.isDismissing = true;
-    _dialogDismissingNotifier.state = true;
+    _setDialogDismissing(targetDialogId, true);
+    OverlayInterleaveManager.updateLayerState(
+      _dialogInterleavedLayerId(targetDialogId),
+      isExiting: true,
+    );
 
     // Capture the modal type that is being dismissed NOW so we can clear
     // the correct type-specific controller after callbacks run.
@@ -4915,8 +5102,9 @@ class Modal {
         _snackbarController.refresh();
         Modal.controller.state = _customController.state;
       }
+      _setDialogDismissing(targetDialogId, false);
       if (originallyDismissedType == ModalType.dialog) {
-        // Dialog was already refreshed above; just clear the dismissing flag
+        // Dialog was already refreshed above; ensure dismissing flag is cleared
         _dialogDismissingNotifier.state = false;
       }
 
@@ -5002,6 +5190,10 @@ class Modal {
       Modal.isDismissing = true;
       _sheetDismissingNotifier.state = true;
       _sheetDismissingIdNotifier.state = targetSheetId;
+      OverlayInterleaveManager.updateLayerState(
+        _sheetInterleavedLayerId(targetSheetId),
+        isExiting: true,
+      );
 
       // In interleaving mode, dismissing a sheet should not perturb remaining
       // MODAL layers (dialog/custom). Pop overlays and snackbar layers are
@@ -5572,6 +5764,10 @@ class Modal {
         Modal.isDismissing = true;
         _customDismissingIdNotifier.state = activeCustom.uniqueId;
         _dismissModalAnimationController.state = true;
+        OverlayInterleaveManager.updateLayerState(
+          _customInterleavedLayerId(activeCustom.uniqueId),
+          isExiting: true,
+        );
 
         await Future.delayed(0.2.sec, () {
           _dispatchModalLifecycleEvent(
@@ -5782,6 +5978,73 @@ class Modal {
   //-------------------------------------------------//
 }
 
+/// Shared per-layer barrier widget for interleaved modals (dialog, custom, sheet).
+///
+/// Stays mounted inside its modal layer's `Stack` directly behind the modal
+/// content so visual dimming can smoothly hand off (fade out) when covered or
+/// exiting and smoothly hand in (fade in) when an upper layer begins exiting.
+class _InterleavedModalBarrier extends StatelessWidget {
+  final Color barrierColor;
+  final bool isVisualOwner;
+  final bool isTapOwner;
+  final bool isDismissing;
+  final bool shouldCaptureTaps;
+  final double bounceScaleFactor;
+  final VoidCallback? onDismissTap;
+
+  const _InterleavedModalBarrier({
+    required this.barrierColor,
+    required this.isVisualOwner,
+    required this.isTapOwner,
+    required this.isDismissing,
+    required this.shouldCaptureTaps,
+    this.bounceScaleFactor = 1.0,
+    this.onDismissTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasVisibleBarrier = barrierColor.a > 0;
+    if (!shouldCaptureTaps && !hasVisibleBarrier) {
+      return const SizedBox.shrink();
+    }
+
+    final double targetOpacity =
+        (isVisualOwner && !isDismissing && hasVisibleBarrier) ? 1.0 : 0.0;
+    final bool canInterceptTaps = shouldCaptureTaps && isTapOwner && !isDismissing;
+
+    final barrierChild = TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: targetOpacity),
+      duration: Duration(milliseconds: isDismissing ? 200 : 240),
+      curve: Curves.fastEaseInToSlowEaseOut,
+      builder: (context, opacity, child) {
+        if (opacity <= 0.001) {
+          return const SizedBox.expand();
+        }
+        return Opacity(opacity: opacity, child: child);
+      },
+      child: _buildModalBarrierSurface(barrierColor, barrierColor.a),
+    );
+
+    if (!canInterceptTaps) {
+      return Positioned.fill(
+        child: IgnorePointer(ignoring: true, child: barrierChild),
+      );
+    }
+
+    return Positioned.fill(
+      child: SInkButton(
+        hitTestBehavior: HitTestBehavior.opaque,
+        scaleFactor: bounceScaleFactor,
+        color: barrierColor.darken(0.2),
+        onTap: (pos) => onDismissTap?.call(),
+        onLongPressEnd: (details) => onDismissTap?.call(),
+        child: barrierChild,
+      ),
+    );
+  }
+}
+
 class _InterleavedDialogLayer extends StatelessWidget {
   final String dialogId;
 
@@ -5791,9 +6054,9 @@ class _InterleavedDialogLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return OnBuilder(
       listenToMany: [
-        _backgroundLayerAnimationNotifier,
         _dialogStackNotifier,
         _dialogDismissingNotifier,
+        _dialogDismissingIdsNotifier,
         _hotReloadCounter,
       ],
       builder: () {
@@ -5814,95 +6077,42 @@ class _InterleavedDialogLayer extends StatelessWidget {
         }
         final content = dialogs[dialogIndex];
 
-        final topDialogId = dialogs.last.uniqueId;
-        final hasVisibleBarrier = content.barrierColor.a > 0;
         final shouldCaptureTaps = _shouldCaptureModalBarrierTaps(
           isDismissable: content.isDismissable,
           blockBackgroundInteraction: content.blockBackgroundInteraction,
         );
-
-        Widget barrierLayer() {
-          bool isVisualOwner = true;
-          bool isTapOwner = true;
-          final currentLayerId = _dialogInterleavedLayerId(content.uniqueId);
-          if (OverlayInterleaveManager.enabled) {
-            final visualOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            final tapOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            isVisualOwner = visualOwnerLayerId == currentLayerId;
-            isTapOwner = tapOwnerLayerId == currentLayerId;
-            if (!isVisualOwner && !isTapOwner) {
-              return const SizedBox.shrink();
-            }
-          }
-
-          if (!shouldCaptureTaps && !hasVisibleBarrier) {
-            return const SizedBox.shrink();
-          }
-
-          final bool isDismissingLocal =
-              Modal.isDialogDismissing && topDialogId == content.uniqueId;
-          final barrierChild = isVisualOwner
-              ? AnimatedOpacity(
-                  opacity: isDismissingLocal ? 0.0 : 1.0,
-                  duration: isDismissingLocal
-                      ? const Duration(milliseconds: 200)
-                      : Duration.zero,
-                  curve: Curves.fastEaseInToSlowEaseOut,
-                  child: _buildModalBarrierSurface(
-                    content.barrierColor,
-                    _backgroundLayerAnimationNotifier.state *
-                        content.barrierColor.a,
-                  ),
-                )
-              : const SizedBox.expand(
-                  child: ColoredBox(color: Colors.transparent),
-                );
-
-          if (!shouldCaptureTaps || !isTapOwner) {
-            return Positioned.fill(
-              child: IgnorePointer(ignoring: true, child: barrierChild),
-            );
-          }
-
-          return Positioned.fill(
-            child: SInkButton(
-              hitTestBehavior: HitTestBehavior.opaque,
-              scaleFactor: 1,
-              color: content.barrierColor.darken(0.2),
-              onTap: (pos) {
-                if (Modal.isDismissing) return;
-                if (content.isDismissable) {
-                  Modal.dismissDialog(id: content.uniqueId);
-                }
-              },
-              onLongPressEnd: (details) {
-                if (Modal.isDismissing) return;
-                if (content.isDismissable) {
-                  Modal.dismissDialog(id: content.uniqueId);
-                }
-              },
-              child: barrierChild,
-            ),
-          );
-        }
+        final currentLayerId = _dialogInterleavedLayerId(content.uniqueId);
+        final isVisualOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.visualBarrierOwnerLayerId ==
+                  currentLayerId
+            : true;
+        final isTapOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.tapBarrierOwnerLayerId == currentLayerId
+            : true;
+        final isDismissingLocal = _dialogDismissingIdsNotifier.state.contains(
+          content.uniqueId,
+        );
 
         return Stack(
           children: [
-            barrierLayer(),
+            _InterleavedModalBarrier(
+              barrierColor: content.barrierColor,
+              isVisualOwner: isVisualOwner,
+              isTapOwner: isTapOwner,
+              isDismissing: isDismissingLocal,
+              shouldCaptureTaps: shouldCaptureTaps,
+              onDismissTap: () {
+                if (Modal.isDismissing) return;
+                if (content.isDismissable) {
+                  Modal.dismissDialog(id: content.uniqueId);
+                }
+              },
+            ),
             DialogModal(
               key: ValueKey('interleaved_dialog_${content.uniqueId}'),
               dialogId: content.uniqueId,
               position: content.modalPosition,
-              isDismissing:
-                  Modal.isDialogDismissing && content.uniqueId == topDialogId,
+              isDismissing: isDismissingLocal,
               isDraggable: content.isDraggable,
               offset: content.offset,
               child: content.buildContent(),
@@ -5923,7 +6133,6 @@ class _InterleavedCustomLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return OnBuilder(
       listenToMany: [
-        _backgroundLayerAnimationNotifier,
         _customController,
         Modal.dismissModalAnimationController,
         _customDismissingIdNotifier,
@@ -5939,102 +6148,44 @@ class _InterleavedCustomLayer extends StatelessWidget {
           return const SizedBox.shrink();
         }
 
-        final hasVisibleBarrier = content.barrierColor.a > 0;
         final shouldCaptureTaps = _shouldCaptureModalBarrierTaps(
           isDismissable: content.isDismissable,
           blockBackgroundInteraction: content.blockBackgroundInteraction,
         );
-
-        Widget barrierLayer() {
-          bool isVisualOwner = true;
-          bool isTapOwner = true;
-          final currentLayerId = _customInterleavedLayerId(content.uniqueId);
-          if (OverlayInterleaveManager.enabled) {
-            final visualOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            final tapOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            isVisualOwner = visualOwnerLayerId == currentLayerId;
-            isTapOwner = tapOwnerLayerId == currentLayerId;
-            if (!isVisualOwner && !isTapOwner) {
-              return const SizedBox.shrink();
-            }
-          }
-
-          if (!shouldCaptureTaps && !hasVisibleBarrier) {
-            return const SizedBox.shrink();
-          }
-
-          final bool isDismissingLocal =
-              _customDismissingIdNotifier.state == customId;
-          final barrierChild = isVisualOwner
-              ? AnimatedOpacity(
-                  opacity: isDismissingLocal ? 0.0 : 1.0,
-                  duration: isDismissingLocal
-                      ? const Duration(milliseconds: 200)
-                      : Duration.zero,
-                  curve: Curves.fastEaseInToSlowEaseOut,
-                  child: _buildModalBarrierSurface(
-                    content.barrierColor,
-                    _backgroundLayerAnimationNotifier.state *
-                        content.barrierColor.a,
-                  ),
-                )
-              : const SizedBox.expand(
-                  child: ColoredBox(color: Colors.transparent),
-                );
-
-          if (!shouldCaptureTaps || !isTapOwner) {
-            return Positioned.fill(
-              child: IgnorePointer(ignoring: true, child: barrierChild),
-            );
-          }
-
-          return Positioned.fill(
-            child: SInkButton(
-              hitTestBehavior: HitTestBehavior.opaque,
-              scaleFactor: /* _modalOverlayShouldBounceOnTap ? 0.985 : */ 1,
-              color: content.barrierColor.darken(0.2),
-              onTap: (pos) {
-                if (Modal.isDismissing || _isCustomBarrierTapSuppressed()) {
-                  return;
-                }
-                if (content.isDismissable) Modal.dismissById(content.uniqueId);
-              },
-              onLongPressEnd: (details) {
-                if (Modal.isDismissing || _isCustomBarrierTapSuppressed()) {
-                  return;
-                }
-                if (content.isDismissable) Modal.dismissById(content.uniqueId);
-              },
-              child: barrierChild,
-            ),
-          );
-        }
+        final currentLayerId = _customInterleavedLayerId(content.uniqueId);
+        final isVisualOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.visualBarrierOwnerLayerId ==
+                  currentLayerId
+            : true;
+        final isTapOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.tapBarrierOwnerLayerId == currentLayerId
+            : true;
+        final isCustomDismissing =
+            _customDismissingIdNotifier.state == customId;
 
         return Stack(
           children: [
-            barrierLayer(),
-            Builder(
-              builder: (_) {
-                final isCustomDismissing =
-                    _customDismissingIdNotifier.state == customId;
-                return DialogModal(
-                  key: ValueKey('interleaved_custom_${content.uniqueId}'),
-                  dialogId: content.uniqueId,
-                  position: content.modalPosition,
-                  isDismissing: isCustomDismissing,
-                  isDraggable: content.isDraggable,
-                  offset: content.offset,
-                  child: content.buildContent(),
-                );
+            _InterleavedModalBarrier(
+              barrierColor: content.barrierColor,
+              isVisualOwner: isVisualOwner,
+              isTapOwner: isTapOwner,
+              isDismissing: isCustomDismissing,
+              shouldCaptureTaps: shouldCaptureTaps,
+              onDismissTap: () {
+                if (Modal.isDismissing || _isCustomBarrierTapSuppressed()) {
+                  return;
+                }
+                if (content.isDismissable) Modal.dismissById(content.uniqueId);
               },
+            ),
+            DialogModal(
+              key: ValueKey('interleaved_custom_${content.uniqueId}'),
+              dialogId: content.uniqueId,
+              position: content.modalPosition,
+              isDismissing: isCustomDismissing,
+              isDraggable: content.isDraggable,
+              offset: content.offset,
+              child: content.buildContent(),
             ),
           ],
         );
@@ -6059,7 +6210,6 @@ class _InterleavedSheetLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return OnBuilder(
       listenToMany: [
-        _backgroundLayerAnimationNotifier,
         _sheetStackNotifier,
         _sheetDismissingNotifier,
         _sheetDismissingIdNotifier,
@@ -6082,87 +6232,19 @@ class _InterleavedSheetLayer extends StatelessWidget {
         final topSheet = sheets.last;
         final isTopSheet = content.uniqueId == topSheet.uniqueId;
 
-        Widget barrierLayer() {
-          bool isVisualOwner = true;
-          bool isTapOwner = true;
-          final currentLayerId = _sheetInterleavedLayerId(content.uniqueId);
-          if (OverlayInterleaveManager.enabled) {
-            final visualOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            final tapOwnerLayerId =
-                OverlayInterleaveManager.topBarrierOwnerLayerId(
-                  preferredPrefixes: const [],
-                  preferOldest: false,
-                );
-            isVisualOwner = visualOwnerLayerId == currentLayerId;
-            isTapOwner = tapOwnerLayerId == currentLayerId;
-            if (!isVisualOwner && !isTapOwner) {
-              return const SizedBox.shrink();
-            }
-          }
-
-          final hasVisibleBarrier = content.barrierColor.a > 0;
-          final shouldCaptureTaps = _shouldCaptureModalBarrierTaps(
-            isDismissable: content.isDismissable,
-            blockBackgroundInteraction: content.blockBackgroundInteraction,
-          );
-
-          if (!shouldCaptureTaps && !hasVisibleBarrier) {
-            return const SizedBox.shrink();
-          }
-
-          // Use an AnimatedOpacity so that the barrier fades out gracefully during
-          // dismissal (especially in interleaving mode where the shared background
-          // notifier does NOT fade to 0.0).
-          final bool isDismissingLocal =
-              _sheetDismissingIdNotifier.state == sheetId;
-          final barrierChild = isVisualOwner
-              ? AnimatedOpacity(
-                  opacity: isDismissingLocal ? 0.0 : 1.0,
-                  duration: isDismissingLocal
-                      ? const Duration(milliseconds: 200)
-                      : Duration.zero,
-                  curve: Curves.fastEaseInToSlowEaseOut,
-                  child: _buildModalBarrierSurface(
-                    content.barrierColor,
-                    _backgroundLayerAnimationNotifier.state *
-                        content.barrierColor.a,
-                  ),
-                )
-              : const SizedBox.expand(
-                  child: ColoredBox(color: Colors.transparent),
-                );
-
-          if (!shouldCaptureTaps || !isTapOwner) {
-            return Positioned.fill(
-              child: IgnorePointer(ignoring: true, child: barrierChild),
-            );
-          }
-
-          return Positioned.fill(
-            child: SInkButton(
-              hitTestBehavior: HitTestBehavior.opaque,
-              scaleFactor: _modalOverlayShouldBounceOnTap ? 0.985 : 1,
-              color: content.barrierColor.darken(0.2),
-              onTap: (pos) {
-                if (Modal.isDismissing) return;
-                if (isTopSheet && content.isDismissable) {
-                  Modal.dismissBottomSheet(id: content.uniqueId);
-                }
-              },
-              onLongPressEnd: (details) {
-                if (Modal.isDismissing) return;
-                if (isTopSheet && content.isDismissable) {
-                  Modal.dismissBottomSheet(id: content.uniqueId);
-                }
-              },
-              child: barrierChild,
-            ),
-          );
-        }
+        final shouldCaptureTaps = _shouldCaptureModalBarrierTaps(
+          isDismissable: content.isDismissable,
+          blockBackgroundInteraction: content.blockBackgroundInteraction,
+        );
+        final currentLayerId = _sheetInterleavedLayerId(content.uniqueId);
+        final isVisualOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.visualBarrierOwnerLayerId ==
+                  currentLayerId
+            : true;
+        final isTapOwner = OverlayInterleaveManager.enabled
+            ? OverlayInterleaveManager.tapBarrierOwnerLayerId == currentLayerId
+            : true;
+        final isDismissingLocal = _sheetDismissingIdNotifier.state == sheetId;
 
         final position = content.sheetPosition ?? SheetPosition.bottom;
         final isVertical =
@@ -6172,7 +6254,20 @@ class _InterleavedSheetLayer extends StatelessWidget {
 
         return Stack(
           children: [
-            barrierLayer(),
+            _InterleavedModalBarrier(
+              barrierColor: content.barrierColor,
+              isVisualOwner: isVisualOwner,
+              isTapOwner: isTapOwner,
+              isDismissing: isDismissingLocal,
+              shouldCaptureTaps: shouldCaptureTaps,
+              bounceScaleFactor: _modalOverlayShouldBounceOnTap ? 0.985 : 1.0,
+              onDismissTap: () {
+                if (Modal.isDismissing) return;
+                if (isTopSheet && content.isDismissable) {
+                  Modal.dismissBottomSheet(id: content.uniqueId);
+                }
+              },
+            ),
             _Sheet(
               key: ValueKey('interleaved_sheet_${content.uniqueId}'),
               sheetId: content.uniqueId,
@@ -6184,7 +6279,7 @@ class _InterleavedSheetLayer extends StatelessWidget {
               expandedWidth: (content.isExpandable && isHorizontal)
                   ? content.expandedPercentageSize
                   : null,
-              isDismissing: _sheetDismissingIdNotifier.state == sheetId,
+              isDismissing: isDismissingLocal,
               isExpandable: content.isExpandable,
               contentPaddingByDragHandle: content.contentPaddingByDragHandle,
               backgroundColor: content.backgroundColor,

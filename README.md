@@ -36,7 +36,7 @@ This unified package brings together 41 carefully crafted packages organized int
 - **[s_ink_button](https://pub.dev/packages/s_ink_button)** - Ink ripple effect buttons
 - **[s_liquid_pull_to_refresh](https://pub.dev/packages/s_liquid_pull_to_refresh)** - Liquid-style pull-to-refresh
 - **[s_maintenance_button](https://pub.dev/packages/s_maintenance_button)** - Maintenance mode buttons
-- **[s_modal](https://pub.dev/packages/s_modal)** - Modal dialog system
+- **[s_modal](https://pub.dev/packages/s_modal)** - Modal dialog, sheet, custom, and snackbar system (interleaved with `pop_overlay` via `s_modoverlay` with activation-order layering, per-layer barrier handoff, and Escape key dismissal)
 - **[s_standby](https://pub.dev/packages/s_standby)** - Loading state widgets
 - **[s_toggle](https://pub.dev/packages/s_toggle)** - Toggle switches
 - **[s_widgets](https://pub.dev/packages/s_widgets)** - Widget collection
@@ -92,7 +92,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^8.0.0
+  s_packages: ^8.0.9
 ```
 
 Then run:

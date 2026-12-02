@@ -244,7 +244,10 @@ class PopOverlayContent {
 
   /// Global activation order used to preserve show-call ordering across
   /// PopOverlay and s_modal when stack levels are equal.
-  final int activationOrder;
+  int activationOrder;
+
+  /// Whether the caller explicitly provided [activationOrder].
+  final bool _hasExplicitActivationOrder;
 
   final Duration? popPositionAnimationDuration;
 
@@ -343,7 +346,8 @@ class PopOverlayContent {
     this.onTapRegionInside,
     this.tapRegionBehavior = HitTestBehavior.deferToChild,
     this.tapRegionConsumeOutsideTaps = false,
-  }) : activationOrder = activationOrder ?? OverlayActivationOrder.next();
+  }) : _hasExplicitActivationOrder = activationOrder != null,
+       activationOrder = activationOrder ?? OverlayActivationOrder.next();
 
   /// Optimized dispose method to clean up resources
   void dispose() {
@@ -645,6 +649,10 @@ class PopOverlay {
     final top = _controller.state
         .map((e) => _effectiveStackLevel(e))
         .fold<int>(current, (prev, next) => next > prev ? next : prev);
+    final updated = getActiveById(id);
+    if (updated != null) {
+      updated.activationOrder = OverlayActivationOrder.next();
+    }
     return setStackLevel(id, top + (step < 1 ? 1 : step));
   }
 
@@ -656,6 +664,21 @@ class PopOverlay {
     final bottom = _controller.state
         .map((e) => _effectiveStackLevel(e))
         .fold<int>(current, (prev, next) => next < prev ? next : prev);
+    final updated = getActiveById(id);
+    if (updated != null) {
+      var minOrder = updated.activationOrder;
+      for (final item in _controller.state) {
+        if (item.activationOrder < minOrder) {
+          minOrder = item.activationOrder;
+        }
+      }
+      for (final layer in OverlayInterleaveManager.layers) {
+        if (layer.activationOrder < minOrder) {
+          minOrder = layer.activationOrder;
+        }
+      }
+      updated.activationOrder = minOrder - 1;
+    }
     return setStackLevel(id, bottom - (step < 1 ? 1 : step));
   }
 
@@ -724,7 +747,8 @@ class PopOverlay {
   /// ```
   static void addPop(PopOverlayContent popContent, {BuildContext? context}) {
     // Main entrypoint for showing a popup.
-    // Ensure the overlay system is installed before adding content
+    // Ensure the overlay system and global Escape key handler are installed.
+    EscapeKeyHandler.ensureGlobalHandler();
     _PopOverlayBootstrapper.ensureInstalled(context: context);
     // If s_modal is active and interleaving is disabled, we later promote
     // the overlay host to ensure the new popup is visually on top.
@@ -794,6 +818,13 @@ class PopOverlay {
         final overlayToShow = (hasOffsetChanged || hasStackLevelChanged)
             ? popContent
             : existingOverlay;
+        if (!popContent._hasExplicitActivationOrder) {
+          overlayToShow.activationOrder = OverlayActivationOrder.next();
+          _controller.update<List<PopOverlayContent>>((state) {
+            PopOverlay._sortPopList(state);
+            return state;
+          });
+        }
         PopOverlay._makePopOverlayVisible(overlayToShow);
         _registerInterleavedLayerForPop(overlayToShow, context: context);
         _dispatchPopInit(overlayToShow);
@@ -847,6 +878,10 @@ class PopOverlay {
 
     // Only add if an overlay with this ID doesn't already exist
     if (PopOverlay.isActiveById(popContent.id) == false) {
+      // Refresh activationOrder at actual show time when not explicitly set.
+      if (!popContent._hasExplicitActivationOrder) {
+        popContent.activationOrder = OverlayActivationOrder.next();
+      }
       // Create a brand-new overlay entry.
       // If onBeforeCreatingPop callback is provided, call it before adding the overlay
       popContent.initState?.call();
@@ -959,6 +994,10 @@ class PopOverlay {
 
       // Trigger the exit animation by setting the animation controller state
       popContent.animationController.state = true;
+      OverlayInterleaveManager.updateLayerState(
+        _interleavedLayerIdFor(id),
+        isExiting: true,
+      );
 
       // Wait for the animation to finish before removing from the list
       // This creates a smooth dismissal experience
@@ -1015,13 +1054,18 @@ class PopOverlay {
             return state;
           });
           // Safety net: if nothing is active after this pop was removed,
-          // ensure shared visual state is clean on next frame.
+          // purge only stale modoverlay layers (preserving external layers
+          // such as s_context_menu, s_dropdown, bubble_label, or pop_this).
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!Modal.isActive && !PopOverlay.isActive) {
-              // Force-clear any stale interleaved layers.
-              if (OverlayInterleaveManager.layers.isNotEmpty) {
-                OverlayInterleaveManager.clearLayers();
-              }
+              OverlayInterleaveManager.unregisterWhere(
+                (layerId) =>
+                    layerId.startsWith('pop:') ||
+                    layerId.startsWith('dialog:') ||
+                    layerId.startsWith('sheet:') ||
+                    layerId.startsWith('custom:') ||
+                    layerId.startsWith('snackbar:'),
+              );
             }
           });
         }
@@ -1153,6 +1197,11 @@ class PopOverlay {
           }
           return state;
         });
+        OverlayInterleaveManager.updateLayerState(
+          _interleavedLayerIdFor(popContent.id),
+          isVisible: false,
+          isExiting: true,
+        );
       }
     }
   }
@@ -1176,6 +1225,12 @@ class PopOverlay {
           );
           return state;
         });
+        OverlayInterleaveManager.updateLayerState(
+          _interleavedLayerIdFor(popContent.id),
+          activationOrder: popContent.activationOrder,
+          isVisible: true,
+          isExiting: false,
+        );
       }
     }
   }
@@ -1223,17 +1278,30 @@ class PopOverlay {
 
   static String _interleavedLayerIdFor(String id) => 'pop:$id';
 
+  static bool _popHasBarrier(PopOverlayContent popContent) {
+    final hasVisibleBarrier =
+        (popContent.dismissBarrierColor?.a ?? 0.4) > 0 ||
+        popContent.shouldBlurBackground;
+    return hasVisibleBarrier || popContent.shouldDismissOnBackgroundTap;
+  }
+
   static void _registerInterleavedLayerForPop(
     PopOverlayContent popContent, {
     BuildContext? context,
   }) {
     if (!OverlayInterleaveManager.enabled) return;
 
+    final isVisible = !_invisibleController.state.contains(popContent.id);
+    final isExiting = popContent.animationController.state;
+
     // Register a lightweight layer into the shared interleave host.
     OverlayInterleaveManager.registerLayer(
       id: _interleavedLayerIdFor(popContent.id),
       activationOrder: popContent.activationOrder,
       stackLevel: _effectiveStackLevel(popContent),
+      hasBarrier: _popHasBarrier(popContent),
+      isVisible: isVisible,
+      isExiting: isExiting,
       context: context,
       builder: () => _InterleavedPopLayer(popId: popContent.id),
     );
@@ -1262,13 +1330,26 @@ class PopOverlay {
 
   // Sort the list of popups based on priority - OPTIMIZED VERSION
   static void _sortPopList(List<PopOverlayContent> list) {
-    // Sort by effective stack level, then activation order, then insertion.
     // Early return if list is empty or has only one element
     if (list.length <= 1) return;
 
-    // Stable sort: lower effective levels first (rendered below), preserving insertion order on ties.
+    // In interleaved mode, match OverlayInterleaveManager's sort order
+    // (activationOrder first, stackLevel tiebreaker) so controller order
+    // matches on-screen Z-order. In standalone mode, sort by stackLevel first.
     final indexed = list.asMap().entries.toList();
+    final sortByActivationFirst = OverlayInterleaveManager.enabled;
     indexed.sort((a, b) {
+      if (sortByActivationFirst) {
+        final byOrder = a.value.activationOrder.compareTo(
+          b.value.activationOrder,
+        );
+        if (byOrder != 0) return byOrder;
+        final byLevel = _effectiveStackLevel(
+          a.value,
+        ).compareTo(_effectiveStackLevel(b.value));
+        if (byLevel != 0) return byLevel;
+        return a.key.compareTo(b.key);
+      }
       final aLevel = _effectiveStackLevel(a.value);
       final bLevel = _effectiveStackLevel(b.value);
       final byLevel = aLevel.compareTo(bLevel);
@@ -1465,17 +1546,18 @@ class _PopOverlayBootstrapperEntry extends StatelessWidget {
             );
 
             if (OverlayInterleaveManager.enabled) {
-              // Ensure interleave host is installed and keep legacy host inert.
-              // Fallback install path: addPop calls may not pass a BuildContext.
-              // Bootstrapper entry is mounted in a real overlay, so its context
-              // can always resolve the correct root overlay for the interleave host.
+              // Ensure interleave host is installed while still mounting
+              // EscapeKeyHandler and _overlayAreaKey (for global-to-local
+              // coordinate conversion) without intercepting pointer events.
               OverlayInterleaveManager.ensureInstalled(context: context);
 
-              // Interleaved mode renders PopOverlay layers via OverlayInterleaveManager.
-              // Keep this legacy host inert to avoid duplicate layering/hit testing.
-              return const IgnorePointer(
+              return IgnorePointer(
                 ignoring: true,
-                child: SizedBox.shrink(),
+                child: EscapeKeyHandler(
+                  child: SizedBox.expand(
+                    key: PopOverlay._overlayAreaKey,
+                  ),
+                ),
               );
             }
 

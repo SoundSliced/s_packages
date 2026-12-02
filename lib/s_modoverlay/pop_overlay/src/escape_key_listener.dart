@@ -1,42 +1,19 @@
-/// Escape Key Listener for Pop Overlays
+/// Escape Key Listener for Pop Overlays & Modals
 ///
-/// This file implements global escape key handling for pop overlays.
-/// It provides reliable dismissal of overlays via the Escape key without
-/// requiring focus management or complex widget hierarchies.
-///
-/// Key Features:
-/// - Global HardwareKeyboard handler for reliable key detection
-/// - Works across modal boundaries and focus states
-/// - Dismisses the topmost visible overlay that allows escape dismissal
-/// - Integrates with context menus to avoid conflicts
-/// - Optional visual debug mode for development
-/// - Web fallback support for edge cases
-///
-/// The implementation uses HardwareKeyboard.instance.addHandler() for
-/// primary key detection, ensuring it works regardless of which widget
-/// currently has focus. This makes it much more reliable than traditional
-/// focus-based approaches for modal dismissal.
-///
-/// Usage:
-/// The EscapeKeyHandler is automatically installed by the PopOverlay
-/// activator and requires no manual setup for basic usage.
+/// This file implements global escape key handling for `s_modoverlay`
+/// (both `PopOverlay` and `Modal`).
+/// It provides reliable dismissal of the topmost dismissible overlay via the
+/// Escape key without requiring focus management or complex widget hierarchies.
 library;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:s_packages/s_packages.dart';
 
-/// Simple, reliable escape key handler that works globally without focus dependencies
+/// Simple, reliable escape key handler that works globally without focus dependencies.
 ///
-/// This approach abandons complex focus management in favor of:
-/// - Global HardwareKeyboard handler (primary, works everywhere)
-/// - HTML window listener (web fallback for edge cases)
-/// - No focus node complications
-///
-/// Much more reliable than trying to manage focus in modal-heavy applications.
-///
-/// NOTE: This is used by PopOverlay and is auto-installed via the internal
-/// activator. If you need EscapeKeyHandler without PopOverlay, wrap your app
-/// with EscapeKeyHandler manually.
+/// NOTE: This is auto-installed by `PopOverlay` and `Modal` (via
+/// [ensureGlobalHandler]), so manual wrapping is optional. If mounted explicitly
+/// in the widget tree, duplicate handler execution is automatically prevented.
 class EscapeKeyHandler extends StatefulWidget {
   final Widget child;
   final Function? onKeyEvent;
@@ -51,6 +28,100 @@ class EscapeKeyHandler extends StatefulWidget {
     this.enableVisualDebug = false,
   });
 
+  static bool _globalHandlerInstalled = false;
+  static int _mountedWidgetCount = 0;
+
+  /// Ensures a single global Escape key handler is attached to
+  /// [HardwareKeyboard] even when no [EscapeKeyHandler] widget is mounted.
+  static void ensureGlobalHandler() {
+    if (_globalHandlerInstalled) return;
+    _globalHandlerInstalled = true;
+    HardwareKeyboard.instance.addHandler(_globalHardwareHandler);
+  }
+
+  /// Removes the fallback global handler (useful for test teardown).
+  static void removeGlobalHandler() {
+    if (!_globalHandlerInstalled) return;
+    _globalHandlerInstalled = false;
+    HardwareKeyboard.instance.removeHandler(_globalHardwareHandler);
+  }
+
+  static bool _globalHardwareHandler(KeyEvent event) {
+    // If an EscapeKeyHandler widget is mounted, let it handle the key so
+    // custom dismissKey/onKeyEvent/enableVisualDebug are respected without
+    // double-firing.
+    if (_mountedWidgetCount > 0) return false;
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        event is! KeyRepeatEvent) {
+      if (SContextMenu.hasAnyOpenMenus == true) {
+        return false;
+      }
+      return dismissTopmostOverlay();
+    }
+    return false;
+  }
+
+  /// Dismisses the topmost visible, non-exiting overlay (`PopOverlay` or `Modal`)
+  /// in activation order.
+  ///
+  /// Returns `true` if an active overlay/modal was present and handled the
+  /// Escape key (even if that topmost overlay disallows Escape dismissal,
+  /// preventing the keypress from leaking to layers underneath).
+  static bool dismissTopmostOverlay() {
+    if (OverlayInterleaveManager.enabled &&
+        OverlayInterleaveManager.layers.isNotEmpty) {
+      final layers = OverlayInterleaveManager.layers;
+      for (var i = layers.length - 1; i >= 0; i--) {
+        final layer = layers[i];
+        if (!layer.isVisible || layer.isExiting) continue;
+        if (layer.id.startsWith('snackbar:')) continue;
+
+        if (layer.id.startsWith('pop:')) {
+          final popId = layer.id.substring(4);
+          final overlay = PopOverlay.getActiveById(popId);
+          if (overlay == null) continue;
+          if (PopOverlay.invisibleController.state.contains(overlay.id)) {
+            continue;
+          }
+          if (overlay.shouldDismissOnEscapeKey) {
+            PopOverlay.dismissPop(overlay.id);
+          }
+          return true;
+        }
+
+        if (layer.id.startsWith('dialog:') ||
+            layer.id.startsWith('sheet:') ||
+            layer.id.startsWith('custom:')) {
+          if (Modal.handleEscapeKeyForLayer(layer.id)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    // Fallback for non-interleaved mode (or when no interleaved layer matched).
+    if (PopOverlay.isActive) {
+      final overlays = PopOverlay.controller.state;
+      for (var i = overlays.length - 1; i >= 0; i--) {
+        final overlay = overlays[i];
+        if (PopOverlay.invisibleController.state.contains(overlay.id)) {
+          continue;
+        }
+        if (overlay.shouldDismissOnEscapeKey) {
+          PopOverlay.dismissPop(overlay.id);
+        }
+        return true;
+      }
+    }
+
+    if (Modal.isActive) {
+      return Modal.handleEscapeKey();
+    }
+
+    return false;
+  }
+
   @override
   State<EscapeKeyHandler> createState() => _EscapeKeyHandlerState();
 }
@@ -58,100 +129,47 @@ class EscapeKeyHandler extends StatefulWidget {
 class _EscapeKeyHandlerState extends State<EscapeKeyHandler> {
   late final LogicalKeyboardKey _effectiveKey;
 
-  // Lightweight debug logger for this handler.
-  void _log(String msg) {
-    // Keep logging centralized for easier toggling.
-    // debugPrint('[EscapeKeyHandler] $msg');
-  }
-
   @override
-  // Initialize key mapping and install global handlers.
   void initState() {
     super.initState();
-    // Resolve the effective key (defaults to Escape).
     _effectiveKey = widget.dismissKey ?? LogicalKeyboardKey.escape;
-    // _log('initState: dismissKey=${_effectiveKey.debugName}');
-    _log('initState: attaching global handlers');
-    _attachGlobalHandlers();
+    EscapeKeyHandler._mountedWidgetCount++;
+    HardwareKeyboard.instance.addHandler(_hardwareHandler);
   }
 
   @override
-  // Remove global handlers when the widget is disposed.
   void dispose() {
-    // Ensure key handlers are detached to prevent leaks.
-    _detachGlobalHandlers();
+    HardwareKeyboard.instance.removeHandler(_hardwareHandler);
+    if (EscapeKeyHandler._mountedWidgetCount > 0) {
+      EscapeKeyHandler._mountedWidgetCount--;
+    }
     super.dispose();
   }
 
-  // Execute the dismissal flow for the topmost eligible overlay.
-  void _handleDismiss(String source) {
-    // _log('Key captured by $source');
-    // Call the optional callback if provided
+  bool _handleDismiss() {
     widget.onKeyEvent?.call();
-
-    if (PopOverlay.isActive) {
-      // Walk overlays from top to bottom to find the first visible one.
-      final overlays = PopOverlay.controller.state;
-      if (overlays.isNotEmpty) {
-        // Find the topmost overlay that allows escape key dismissal
-        for (int i = overlays.length - 1; i >= 0; i--) {
-          final overlay = overlays[i];
-          // Skip invisible overlays
-          if (PopOverlay.invisibleController.state.contains(overlay.id)) {
-            continue;
-          }
-          if (overlay.shouldDismissOnEscapeKey) {
-            _log('Dismissing overlay id=${overlay.id}');
-            PopOverlay.dismissPop(overlay.id);
-          }
-          // Whether or not it's dismissable, stop at the topmost visible overlay
-          break;
-        }
-      }
-    }
+    return EscapeKeyHandler.dismissTopmostOverlay();
   }
 
-  // Primary HardwareKeyboard handler.
   bool _hardwareHandler(KeyEvent event) {
     if (event is KeyDownEvent &&
         event.logicalKey == _effectiveKey &&
         event is! KeyRepeatEvent) {
-      // Avoid dismissing overlays while context menus are open.
-      // Ignore if any context menu is open
       if (SContextMenu.hasAnyOpenMenus == true) {
         return false;
       }
 
-      // Execute dismissal and optional debug UI.
-      _handleDismiss('HardwareKeyboard');
+      final handled = _handleDismiss();
 
-      // Visual debug if enabled
-      if (widget.enableVisualDebug) {
+      if (handled && widget.enableVisualDebug) {
         _showKeyDebug(event.logicalKey.keyLabel);
       }
 
-      return true;
-
-      // Mark as handled
+      return handled;
     }
     return false;
   }
 
-  // Attach global handlers (HardwareKeyboard and web fallback).
-  void _attachGlobalHandlers() {
-    // Primary handler - works globally without focus
-    HardwareKeyboard.instance.addHandler(_hardwareHandler);
-    _log('Global handlers attached');
-  }
-
-  // Detach global handlers to avoid leaks.
-  void _detachGlobalHandlers() {
-    HardwareKeyboard.instance.removeHandler(_hardwareHandler);
-
-    _log('Global handlers detached');
-  }
-
-  // Visual debug overlay that shows the last captured key.
   void _showKeyDebug(String keyName) {
     PopOverlay.addPop(
       PopOverlayContent(
@@ -184,10 +202,7 @@ class _EscapeKeyHandlerState extends State<EscapeKeyHandler> {
   }
 
   @override
-  // Simple passthrough build.
   Widget build(BuildContext context) {
-    // No focus nodes or gestures needed here.
-    // Simple passthrough - no focus nodes, no gesture detection, no complexity
     return widget.child;
   }
 }

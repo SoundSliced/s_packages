@@ -1,3 +1,13 @@
+## 8.0.9
+
+### Fixes & Enhancements (`s_modoverlay`)
+
+- **Non-destructive interleaved restacking**: `OverlayInterleaveManager` now uses minimal positional `OverlayState.insert(..., below: ...)` updates instead of detaching and re-inserting every `OverlayEntry` when a new layer is added or removed. Lower `PopOverlay` and `Modal` subtrees keep their mounted `State` (focus, scroll offsets, animations, local timers), permanently removed entries are properly disposed, `BuildContext.mounted` is checked before overlay lookup, and `markNeedsBuild()` only runs on affected entries.
+- **Individual per-layer dismiss barriers with smooth cross-fade handoff**: Each `PopOverlay` and `Modal` (dialog, sheet, custom) keeps its own dismiss barrier directly behind its content and registers `hasBarrier`, `isVisible`, and `isExiting` metadata with `OverlayInterleaveManager`. Single-active-dimming ownership (`visualBarrierOwnerLayerId` / `tapBarrierOwnerLayerId`) immediately hands off visual dimming to the next eligible layer below when the topmost layer begins exiting, smoothly fading out the exiting barrier while fading in the lower barrier. Non-barrier external layers (`s_dropdown`, `s_context_menu`, `bubble_label`, `pop_this`, `s_widgets`) and hidden pops no longer steal barrier ownership.
+- **Unified activation-order layering**: `PopOverlay.addPop` refreshes `activationOrder` at show time (including when re-showing hidden pops), `bringToFront` / `sendToBack` update `activationOrder` for both `PopOverlay` and `Modal`, `_sortPopList` and `_sortDialogStack` align with interleaved activation order, `Modal.latestActivationOrder` includes stacked sheets and custom modals, and `ModalLifecycleEvent` forwards `activationOrder` to `ModOverlayLifecycleEvent`.
+- **Interleaved Escape key support**: `EscapeKeyHandler` (and `PopOverlay._overlayAreaKey`) are now active in interleaved mode, and pressing Escape dismisses whichever dismissible `PopOverlay` or `Modal` is topmost in activation order without leaking to lower layers or swallowing Escape when no overlay is open.
+- **Scoped cleanup & state isolation**: `Modal.dismissAll()` now clears `_sheetStackNotifier`, `_sideSheetController`, and dismissing-ID notifiers and unregisters only modal-owned interleaved layers instead of tearing down active `PopOverlay` or external layers. Idle cleanup in `Modal` and `PopOverlay` is similarly scoped to modoverlay prefixes.
+
 ## 8.0.8
 
 ### Fixes

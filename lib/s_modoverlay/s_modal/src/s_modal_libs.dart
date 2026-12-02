@@ -8,6 +8,7 @@ import 'package:assorted_layout_widgets/assorted_layout_widgets.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:s_packages/s_modoverlay/pop_overlay/src/escape_key_listener.dart';
 import 'package:s_packages/s_packages.dart';
 
 part 's_modal.dart';
@@ -31,6 +32,7 @@ class ModalLifecycleEvent {
     required this.eventType,
     required this.modalPosition,
     required this.stackLevel,
+    this.activationOrder,
   });
 
   /// Unique identifier of the modal involved in the event.
@@ -54,6 +56,9 @@ class ModalLifecycleEvent {
 
   /// Rendering stack level of the modal when the event occurred.
   final int stackLevel;
+
+  /// Global activation order of the modal when available.
+  final int? activationOrder;
 }
 
 /// Callback invoked for modal lifecycle events.
@@ -116,6 +121,7 @@ ModalLifecycleEvent _buildModalLifecycleEvent(
     eventType: eventType,
     modalPosition: content.modalPosition,
     stackLevel: content.stackLevel,
+    activationOrder: content.activationOrder,
   );
 }
 
@@ -133,6 +139,7 @@ void _dispatchModalLifecycleEvent(ModalLifecycleEvent event) {
     modalType: event.modalType,
     modalPosition: event.modalPosition,
     stackLevel: event.stackLevel,
+    activationOrder: event.activationOrder,
   );
 
   switch (event.eventType) {
