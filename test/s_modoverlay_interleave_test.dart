@@ -257,6 +257,7 @@ void main() {
         builder: () => const Text('Temp Dialog'),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
 
       expect(OverlayInterleaveManager.containsLayer('pop:keep_pop'), isTrue);
       expect(OverlayInterleaveManager.containsLayer('s_dropdown:keep'), isTrue);
@@ -267,6 +268,7 @@ void main() {
 
       Modal.dismissAll();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(
         OverlayInterleaveManager.layers.any((l) => l.id.startsWith('dialog:')),
@@ -275,6 +277,12 @@ void main() {
       expect(OverlayInterleaveManager.containsLayer('pop:keep_pop'), isTrue);
       expect(OverlayInterleaveManager.containsLayer('s_dropdown:keep'), isTrue);
       expect(find.text('Keep Pop'), findsOneWidget);
+
+      // Clean up active layers and settle any remaining animation timers before teardown.
+      PopOverlay.clearAll();
+      OverlayInterleaveManager.teardownHost();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
     },
   );
 
