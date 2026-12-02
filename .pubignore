@@ -18,6 +18,7 @@
 # Scripts and tooling
 scripts/
 *.sh
+graft/
 
 # Build artifacts and cache (all packages)
 **/build/
