@@ -1,3 +1,9 @@
+## 8.0.8
+
+### Fixes
+
+- `SSpreadsheetZoomControls` no longer overflows in a slot narrower than its controls. The row is scaled down to fit (`FittedBox`), as the scroll buttons are in 8.0.7. This removes the 106 px RenderFlex overflow in the scheduler's zoom controls at a 200 px width.
+
 ## 8.0.7
 
 ### Fixes

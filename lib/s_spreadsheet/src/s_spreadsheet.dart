@@ -403,8 +403,8 @@ class SSpreadsheetHorizontalScrollButtons extends StatelessWidget {
                 // both, scale the pair down instead of overflowing the row.
                 return LayoutBuilder(
                   builder: (context, constraints) {
-                    final tooNarrow = buttonBuilder == null &&
-                        constraints.maxWidth < 2 * 30;
+                    final tooNarrow =
+                        buttonBuilder == null && constraints.maxWidth < 2 * 30;
                     if (tooNarrow) {
                       return FittedBox(
                         fit: BoxFit.scaleDown,
@@ -531,17 +531,21 @@ class SSpreadsheetZoomControls extends StatelessWidget {
                 );
           }
 
-          return Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: mainAxisAlignment,
-            crossAxisAlignment: crossAxisAlignment,
-            children: [
-              part(SSpreadsheetZoomAction.zoomOut),
-              SizedBox(width: spacing),
-              part(SSpreadsheetZoomAction.reset),
-              SizedBox(width: spacing),
-              part(SSpreadsheetZoomAction.zoomIn),
-            ],
+          // Scaled down, not overflowed, when the slot is narrower than the controls.
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: mainAxisAlignment,
+              crossAxisAlignment: crossAxisAlignment,
+              children: [
+                part(SSpreadsheetZoomAction.zoomOut),
+                SizedBox(width: spacing),
+                part(SSpreadsheetZoomAction.reset),
+                SizedBox(width: spacing),
+                part(SSpreadsheetZoomAction.zoomIn),
+              ],
+            ),
           );
         },
       ),

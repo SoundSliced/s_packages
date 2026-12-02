@@ -8,28 +8,56 @@ void main() {
   Future<void> pumpIn(WidgetTester tester, double width) async {
     final controller = SSpreadsheetHorizontalSyncController();
     addTearDown(controller.dispose);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: width,
-            child: SSpreadsheetHorizontalScrollButtons(controller: controller),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: width,
+              child: SSpreadsheetHorizontalScrollButtons(
+                controller: controller,
+              ),
+            ),
           ),
         ),
       ),
-    ));
+    );
     await tester.pump();
   }
 
-  testWidgets('buttons fit a slot narrower than both buttons without overflow',
-      (tester) async {
-    await pumpIn(tester, 29);
+  testWidgets(
+    'buttons fit a slot narrower than both buttons without overflow',
+    (tester) async {
+      await pumpIn(tester, 29);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FittedBox), findsOneWidget);
+    },
+  );
+
+  testWidgets('zoom controls scale down in a slot narrower than the controls', (
+    tester,
+  ) async {
+    final zoom = SSpreadsheetZoomController();
+    addTearDown(zoom.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 12,
+              child: SSpreadsheetZoomControls(controller: zoom),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.byType(FittedBox), findsOneWidget);
   });
 
-  testWidgets('buttons keep their spread layout in a wide slot',
-      (tester) async {
+  testWidgets('buttons keep their spread layout in a wide slot', (
+    tester,
+  ) async {
     await pumpIn(tester, 400);
     expect(tester.takeException(), isNull);
     expect(find.byType(FittedBox), findsNothing);
