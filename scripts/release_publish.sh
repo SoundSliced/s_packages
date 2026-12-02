@@ -199,6 +199,7 @@ ensure_pubignore() {
 # Scripts
 scripts/
 *.sh
+graft/
 
 # Build artifacts and cache
 build/
@@ -229,7 +230,7 @@ EOF
     fi
     
     # Add missing patterns
-    local patterns=("scripts/" "*.sh" "build/" ".dart_tool/" "example/build/")
+    local patterns=("scripts/" "*.sh" "graft/" "build/" ".dart_tool/" "example/build/")
     for pattern in "${patterns[@]}"; do
         if ! grep -q "^${pattern}$" "$file"; then
             echo "$pattern" >> "$file"
@@ -555,8 +556,8 @@ create_github_repo() {
 publish_to_pubdev() {
     print_info "Publishing to pub.dev..."
     
-    # Final dry-run
-    if ! flutter pub publish --dry-run; then
+    # Final dry-run (use dart pub directly to avoid flutter wrapper issues)
+    if ! dart pub publish --dry-run; then
         print_error "Dry-run failed"
         return 1
     fi
@@ -566,7 +567,9 @@ publish_to_pubdev() {
         return 0
     fi
     
-    flutter pub publish
+    # Use dart pub publish --force since confirmation was already obtained above
+    # and flutter pub publish can hang forwarding stdin to dart pub.
+    dart pub publish --force
     print_success "Published! Visit: https://pub.dev/packages/$PACKAGE_NAME"
     return 0
 }
