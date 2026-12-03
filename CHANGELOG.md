@@ -1,3 +1,9 @@
+## 9.0.1
+
+### Fixes (`SDropdown`)
+
+- Prevented a `RenderFlex` right-overflow in `SDropdown`'s header when rendered inside narrow constraints with an active selection and `showClearButton: true`. Compact headers (`maxWidth < 80`) now scale down the trailing clear button + divider + chevron cluster via `FittedBox(fit: BoxFit.scaleDown)` instead of overflowing.
+
 ## 9.0.0
 
 ### Breaking & Behaviour Changes (`s_webview`)

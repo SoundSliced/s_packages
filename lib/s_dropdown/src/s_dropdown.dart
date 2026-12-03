@@ -1246,69 +1246,95 @@ class _SDropdownState extends State<SDropdown> {
               ? finalDecoration.expandedShadow
               : finalDecoration.closedShadow,
         ),
-        child: Row(
-          children: [
-            if (finalDecoration.prefixIcon != null) ...[
-              finalDecoration.prefixIcon!,
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: Text(
-                (_currentSelection != null ? widget.selectedItemText : null) ??
-                    _currentSelection ??
-                    widget.hintText ??
-                    'Select an option',
-                style: _currentSelection != null
-                    ? finalDecoration.headerStyle
-                    : finalDecoration.hintStyle,
-                maxLines: finalDecoration.maxLines ?? 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (widget.showClearButton && _hasSelectedItem) ...[
-              SInkButton(
-                isActive: widget.enabled,
-                isCircleButton: true,
-                tooltipMessage: 'Clear selection',
-                hitTestBehavior: HitTestBehavior.opaque,
-                onTap: (_) => _handleClearButtonTap(),
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: Center(
-                    child:
-                        widget.clearButtonIcon ??
-                        Icon(
-                          Icons.close,
-                          size: 13,
-                          color: Theme.of(context).colorScheme.error,
-                        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final trailingControls = Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 8),
+                if (widget.showClearButton && _hasSelectedItem) ...[
+                  SInkButton(
+                    isActive: widget.enabled,
+                    isCircleButton: true,
+                    tooltipMessage: 'Clear selection',
+                    hitTestBehavior: HitTestBehavior.opaque,
+                    onTap: (_) => _handleClearButtonTap(),
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: Center(
+                        child:
+                            widget.clearButtonIcon ??
+                            Icon(
+                              Icons.close,
+                              size: 13,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: SizedBox(
+                      width: 1,
+                      height: 14,
+                      child: ColoredBox(
+                        color: Theme.of(context).colorScheme.outlineVariant
+                            .withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ),
+                ],
+                AnimatedRotation(
+                  duration: const Duration(milliseconds: 200),
+                  turns: _isExpanded ? 0.5 : 0.0,
+                  child: _isExpanded
+                      ? (finalDecoration.expandedSuffixIcon ??
+                            const Icon(Icons.keyboard_arrow_down, size: 20))
+                      : (finalDecoration.closedSuffixIcon ??
+                            const Icon(Icons.keyboard_arrow_down, size: 20)),
+                ),
+              ],
+            );
+
+            final bool isCompact =
+                constraints.maxWidth.isFinite && constraints.maxWidth < 80;
+
+            return Row(
+              children: [
+                if (finalDecoration.prefixIcon != null) ...[
+                  finalDecoration.prefixIcon!,
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Text(
+                    (_currentSelection != null
+                            ? widget.selectedItemText
+                            : null) ??
+                        _currentSelection ??
+                        widget.hintText ??
+                        'Select an option',
+                    style: _currentSelection != null
+                        ? finalDecoration.headerStyle
+                        : finalDecoration.hintStyle,
+                    maxLines: finalDecoration.maxLines ?? 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: SizedBox(
-                  width: 1,
-                  height: 14,
-                  child: ColoredBox(
-                    color: Theme.of(context).colorScheme.outlineVariant
-                        .withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-            ],
-            AnimatedRotation(
-              duration: const Duration(milliseconds: 200),
-              turns: _isExpanded ? 0.5 : 0.0,
-              child: _isExpanded
-                  ? (finalDecoration.expandedSuffixIcon ??
-                        const Icon(Icons.keyboard_arrow_down, size: 20))
-                  : (finalDecoration.closedSuffixIcon ??
-                        const Icon(Icons.keyboard_arrow_down, size: 20)),
-            ),
-          ],
+                if (isCompact)
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: trailingControls,
+                    ),
+                  )
+                else
+                  trailingControls,
+              ],
+            );
+          },
         ),
       ),
     );

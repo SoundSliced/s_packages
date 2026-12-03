@@ -151,4 +151,29 @@ void main() {
       expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'SDropdown does not overflow in narrow widths when selected with clear button',
+    (tester) async {
+      await tester.pumpWidget(
+        _app((BuildContext c) {
+          return const Center(
+            child: SizedBox(
+              width: 68,
+              child: SDropdown(
+                items: <String>['a', 'b', 'c'],
+                selectedItem: 'a',
+                showClearButton: true,
+              ),
+            ),
+          );
+        }),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
+    },
+  );
 }
