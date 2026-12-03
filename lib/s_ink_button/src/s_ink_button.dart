@@ -433,27 +433,17 @@ class _SInkButtonState extends State<SInkButton> {
   void didUpdateWidget(covariant SInkButton oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Only update cached values when relevant properties change
-    final shouldUpdateCache =
-        oldWidget.child != widget.child ||
-        oldWidget.hoverAndSplashBorderRadius !=
-            widget.hoverAndSplashBorderRadius ||
-        oldWidget.color != widget.color ||
-        oldWidget.tooltipMessage != widget.tooltipMessage;
-
-    if (shouldUpdateCache) {
+    if (oldWidget.color != widget.color) {
       _cacheComputedValues();
     }
 
-    // Only rebuild if properties that affect the widget tree have changed
-    final needsRebuild =
-        shouldUpdateCache ||
-        oldWidget.isActive != widget.isActive ||
-        oldWidget.scaleFactor != widget.scaleFactor ||
-        oldWidget.child != widget.child;
-
-    if (needsRebuild && mounted) {
-      setState(() {});
+    if (oldWidget.isActive && !widget.isActive) {
+      _isHovered = false;
+      _isPressed = false;
+      _isLongPressing = false;
+      _tapPosition = null;
+      _localTapPosition = null;
+      _isAnimationReversing = false;
     }
   }
 
@@ -505,6 +495,12 @@ class _SInkButtonState extends State<SInkButton> {
                 widget.onDoubleTap!(_tapPosition ?? Offset.zero);
                 if (widget.enableHapticFeedback) {
                   _triggerHapticFeedback(widget.hapticFeedbackType);
+                }
+                if (mounted) {
+                  setState(() {
+                    _isPressed = false;
+                    _isAnimationReversing = true;
+                  });
                 }
               }
             : null,
@@ -606,7 +602,7 @@ class _SInkButtonState extends State<SInkButton> {
 
     return IgnorePointer(
       child: STweenAnimationBuilder<double>(
-        key: ValueKey('splash_$_splashKey$_isAnimationReversing'),
+        key: ValueKey('splash_$_splashKey'),
         tween: Tween<double>(
           begin: 0.0,
           end: _isAnimationReversing ? 0.0 : 1.0,
@@ -640,11 +636,13 @@ class _SInkButtonState extends State<SInkButton> {
           final animatedRadius =
               minRadius + (animValue * (maxRadius - minRadius));
 
-          return CustomPaint(
-            painter: _SplashPainter(
-              center: _localTapPosition!,
-              radius: animatedRadius,
-              color: _splashColor.withValues(alpha: 0.12 * currentOpacity),
+          return RepaintBoundary(
+            child: CustomPaint(
+              painter: _SplashPainter(
+                center: _localTapPosition!,
+                radius: animatedRadius,
+                color: _splashColor.withValues(alpha: 0.12 * currentOpacity),
+              ),
             ),
           );
         },

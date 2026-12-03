@@ -92,7 +92,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^8.0.9
+  s_packages: ^9.0.0
 ```
 
 Then run:
@@ -344,12 +344,13 @@ class AnimatedUIExample extends StatelessWidget {
 
 ## 📱 Running the Example App
 
-This package includes a comprehensive example app showcasing all 41 packages:
+This package includes a comprehensive example app with 47 interactive demos:
 
 ```bash
 cd example
 flutter pub get
-flutter run
+flutter run -d chrome --wasm   # web: skwasm renderer (recommended)
+flutter run                    # mobile / desktop
 ```
 
 The example app features:
@@ -358,6 +359,54 @@ The example app features:
 - 🎨 Material Design 3 UI
 - 🌓 Light and dark theme support
 - 📱 Interactive demos for each package
+
+## 🌐 Web: use the skwasm renderer
+
+On the web, `s_packages` runs noticeably smoother with Flutter's **skwasm**
+(WebAssembly) renderer than with CanvasKit, especially `SSpreadsheet`,
+`SGlow` and stacked overlays. Build or run with `--wasm`:
+
+```bash
+flutter run -d chrome --wasm
+flutter build web --wasm
+```
+
+In debug web builds that use CanvasKit, `s_packages` prints a one-time
+console tip recommending skwasm. It never runs in release, on mobile/desktop,
+or under skwasm. To silence it:
+
+```dart
+void main() {
+  SPackagesWebRenderer.adviseSkwasm = false;
+  runApp(const MyApp());
+}
+```
+
+`SPackagesWebRenderer.isSkwasm` and `SPackagesWebRenderer.isCanvasKit` are
+also available if you want to branch on the active renderer.
+
+### SWebView on Web
+
+Browsers enforce `X-Frame-Options` and CSP `frame-ancestors` headers and
+cannot bypass them from client code. `SWebView` ships with **no built-in
+CORS proxy** (`SWebViewConfig.corsProxyUrls` defaults to `const []`). Sites
+that allow framing load directly (with `credentialless` set under
+cross-origin isolation); sites that forbid framing require a self-hosted
+proxy or opening in a new tab.
+
+A Cloudflare Worker is included in `lib/s_webview/proxy_worker/`:
+
+```bash
+cd lib/s_webview/proxy_worker
+npx wrangler dev          # local dev on http://localhost:8787
+# or deploy to your Cloudflare account:
+npx wrangler login && npx wrangler deploy
+```
+
+Pass the worker URL to `SWebViewConfig(corsProxyUrls: ['https://<worker>/?url='])`
+(or `--dart-define=SWEBVIEW_PROXY_URL=http://localhost:8787/?url=` for the
+example app). See [lib/s_webview/proxy_worker/README.md](lib/s_webview/proxy_worker/README.md)
+for production `ALLOWED_ORIGINS` setup.
 
 ## 🏗️ Project Structure
 

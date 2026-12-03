@@ -48,6 +48,21 @@ class _BubbleHoverRegionState extends State<_BubbleHoverRegion> {
   }
 
   @override
+  void didUpdateWidget(covariant _BubbleHoverRegion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.content == null || widget.content?.showOnHoverAfter == null) {
+      _hoverTimer?.cancel();
+      _hoverTimer = null;
+      if (_shownByHover) {
+        _shownByHover = false;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => BubbleLabel.dismiss(),
+        );
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _hoverTimer?.cancel();
     if (_shownByHover) {

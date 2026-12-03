@@ -18,10 +18,8 @@ class SStandby {
       <String, CancelableOperation<Object?>>{};
   static final Map<String, VoidCallback> _fireOnDismissedById =
       <String, VoidCallback>{};
-
-  // Guard to ensure we only notify once, even if pop_overlay triggers multiple
-  // dismissal paths.
-  static final Set<String> _dismissedOverlayIds = <String>{};
+  static final Map<String, int> _activeTokenById = <String, int>{};
+  static int _nextToken = 0;
 
   static void show<T>({
     required Future<T> future,
@@ -81,10 +79,13 @@ class SStandby {
 
     // If the caller reuses an id, clean up any prior state.
     _dismissInternal(id, reason: 'cleanup');
-    // Reset dismissal guard for the new overlay instance.
-    _dismissedOverlayIds.remove(overlayId);
+
+    final int instanceToken = ++_nextToken;
+    _activeTokenById[id] = instanceToken;
+    bool isCurrentInstance() => _activeTokenById[id] == instanceToken;
 
     bool hasFiredUserOnDismissed = false;
+    bool hasCleanedUp = false;
     bool? completionResult;
     Object? completionError;
     StackTrace? completionStackTrace;
@@ -130,13 +131,9 @@ class SStandby {
           fireUserOnDismissed();
         });
 
-    final bool shouldDismissOnBarrier =
-        isDismissible || errorBuilder != null || successDismissible;
+    final bool shouldDismissOnBarrier = isDismissible;
 
     bool hasAutoDismissScheduled = false;
-    bool hasAnnouncedWaiting = false;
-    bool hasAnnouncedError = false;
-    bool hasAnnouncedSuccess = false;
 
     PopOverlay.addPop(
       PopOverlayContent(
@@ -149,7 +146,7 @@ class SStandby {
         //
         // We neutralize that wrapper by removing the frame padding and
         // shadow so the widget we provide defines the visible bounds.
-        frameColor: Colors.white.withValues(alpha: 0.8),
+        frameColor: Colors.transparent,
         frameWidth: 0,
         hasBoxShadow: false,
         borderRadius: const BorderRadius.all(Radius.circular(12)),
@@ -187,15 +184,6 @@ class SStandby {
                 );
 
             if (snapshot.connectionState == ConnectionState.waiting) {
-              if (announceTransitions &&
-                  semanticsLabelWaiting != null &&
-                  !hasAnnouncedWaiting) {
-                // Some Flutter SDKs expose SemanticsService.announce, others do
-                // not depending on version/channel. We still provide semantics
-                // labels regardless; announcements are best-effort.
-                hasAnnouncedWaiting = true;
-              }
-
               if (waitingBuilder != null) {
                 return waitingBuilder(context);
               }
@@ -210,6 +198,7 @@ class SStandby {
                     child: Padding(
                       padding: waitingPadding,
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           if (title != null) ...[
                             Text(
@@ -237,10 +226,6 @@ class SStandby {
               completionStackTrace ??= snapshot.stackTrace;
 
               final bool isTimeout = completionError is TimeoutException;
-
-              if (announceTransitions && !hasAnnouncedError) {
-                hasAnnouncedError = true;
-              }
 
               if (isTimeout && timeoutBuilder != null) {
                 return timeoutBuilder(
@@ -298,16 +283,12 @@ class SStandby {
             completionResult ??= true;
 
             if (successBuilder != null) {
-              if (announceTransitions &&
-                  semanticsLabelSuccess != null &&
-                  !hasAnnouncedSuccess) {
-                hasAnnouncedSuccess = true;
-              }
-
               if (successAutoDismissAfter != null && !hasAutoDismissScheduled) {
                 hasAutoDismissScheduled = true;
                 Future.delayed(successAutoDismissAfter, () {
-                  dismiss(id);
+                  if (isCurrentInstance()) {
+                    dismiss(id);
+                  }
                 });
               }
 
@@ -321,19 +302,24 @@ class SStandby {
 
             // If no success builder, dismiss immediately.
             Future.microtask(() {
-              dismiss(id);
+              if (isCurrentInstance()) {
+                dismiss(id);
+              }
             });
             return const SizedBox.shrink();
           },
         ),
         onDismissed: () {
           // Called when overlay is removed (background tap or programmatically).
-          // Ensure we report once.
-          if (_dismissedOverlayIds.contains(overlayId)) return;
-          _dismissedOverlayIds.add(overlayId);
+          // Ensure we report once and only clear active maps for this instance.
+          if (hasCleanedUp) return;
+          hasCleanedUp = true;
 
-          _operationsById.remove(id);
-          _fireOnDismissedById.remove(id);
+          if (isCurrentInstance()) {
+            _activeTokenById.remove(id);
+            _operationsById.remove(id);
+            _fireOnDismissedById.remove(id);
+          }
           fireUserOnDismissed();
           cancelable.cancel();
         },
@@ -355,24 +341,18 @@ class SStandby {
     final bool hasActiveOverlay = PopOverlay.isActiveById(overlayId);
 
     if (!hasOperation && !hasActiveOverlay) {
-      // Nothing to dismiss; avoid marking as dismissed so future overlays
-      // with the same id can still report their callbacks.
       return;
     }
 
+    _activeTokenById.remove(id);
     final op = _operationsById.remove(id);
     op?.cancel();
 
     // In some environments (notably widget tests), pop_overlay may not invoke
     // PopOverlayContent.onDismissed. Make programmatic dismissal deterministic
-    // by firing the callback here as well (guarded by overlayId).
-    if (!_dismissedOverlayIds.contains(overlayId)) {
-      _dismissedOverlayIds.add(overlayId);
-      final fire = _fireOnDismissedById.remove(id);
-      fire?.call();
-    } else {
-      _fireOnDismissedById.remove(id);
-    }
+    // by firing the callback here as well (idempotent via hasFiredUserOnDismissed).
+    final fire = _fireOnDismissedById.remove(id);
+    fire?.call();
 
     PopOverlay.removePop(overlayId);
   }

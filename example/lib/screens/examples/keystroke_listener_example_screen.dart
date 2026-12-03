@@ -11,18 +11,66 @@ class KeystrokeListenerExampleScreen extends StatefulWidget {
 
 class _KeystrokeListenerExampleScreenState
     extends State<KeystrokeListenerExampleScreen> {
+  final RoleFocusNode _externalFocusNode =
+      RoleFocusNode('keystroke_example_external');
+  final FocusNode _inputFocusNode = FocusNode();
+
   final List<String> _eventLog = [];
   bool _enableVisualDebug = false;
   String _lastKey = 'None';
+  double _zoomLevel = 1.0;
+  int _rebuildCounter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _externalFocusNode.addListener(_onFocusChanged);
+    _inputFocusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    _externalFocusNode.removeListener(_onFocusChanged);
+    _inputFocusNode.removeListener(_onFocusChanged);
+    _externalFocusNode.dispose();
+    _inputFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _logEvent(String event) {
+    if (!mounted) return;
     setState(() {
       _lastKey = event;
       _eventLog.insert(0, event);
-      if (_eventLog.length > 10) {
+      if (_eventLog.length > 20) {
         _eventLog.removeLast();
       }
     });
+  }
+
+  void _zoomIn() {
+    setState(() {
+      _zoomLevel = (_zoomLevel + 0.15).clamp(0.5, 2.0);
+    });
+    _logEvent('ZoomInIntent -> ${(_zoomLevel * 100).round()}%');
+  }
+
+  void _zoomOut() {
+    setState(() {
+      _zoomLevel = (_zoomLevel - 0.15).clamp(0.5, 2.0);
+    });
+    _logEvent('ZoomOutIntent -> ${(_zoomLevel * 100).round()}%');
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _zoomLevel = 1.0;
+    });
+    _logEvent('ResetZoomIntent -> 100%');
   }
 
   void _clearLog() {
@@ -34,197 +82,382 @@ class _KeystrokeListenerExampleScreenState
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Keystroke Listener Example'),
+        title: const Text('KeystrokeListener Example'),
       ),
       body: KeystrokeListener(
+        focusNode: _externalFocusNode,
         enableVisualDebug: _enableVisualDebug,
+        shouldSuppressAutoRefocus: () => _inputFocusNode.hasFocus,
         actionHandlers: {
-          CopySelectionTextIntent: () => _logEvent('Copy (action handler)'),
-          PasteTextIntent: () => _logEvent('Paste (action handler)'),
-          SelectAllTextIntent: () => _logEvent('Select All (action handler)'),
+          NavigateUpIntent: () => _logEvent('Arrow Up (NavigateUpIntent)'),
+          NavigateDownIntent: () =>
+              _logEvent('Arrow Down (NavigateDownIntent)'),
+          NavigateLeftIntent: () =>
+              _logEvent('Arrow Left (NavigateLeftIntent)'),
+          NavigateRightIntent: () =>
+              _logEvent('Arrow Right (NavigateRightIntent)'),
+          SubmitIntent: () => _logEvent('Enter (SubmitIntent)'),
+          EscapeIntent: () => _logEvent('Escape (EscapeIntent)'),
+          SaveIntent: () => _logEvent('Ctrl/Cmd+S (SaveIntent)'),
+          CopyIntent: () => _logEvent('Ctrl/Cmd+C (CopyIntent)'),
+          PasteIntent: () => _logEvent('Ctrl/Cmd+V (PasteIntent)'),
+          SelectAllIntent: () => _logEvent('Ctrl/Cmd+A (SelectAllIntent)'),
+          ZoomInIntent: _zoomIn,
+          ZoomOutIntent: _zoomOut,
+          ResetZoomIntent: _resetZoom,
         },
         onKeyEvent: (event) {
-          final isCtrlPressed = HardwareKeyboard.instance.isControlPressed;
-          final isMetaPressed = HardwareKeyboard.instance.isMetaPressed;
-          final isShiftPressed = HardwareKeyboard.instance.isShiftPressed;
+          final isCtrl = HardwareKeyboard.instance.isControlPressed;
+          final isMeta = HardwareKeyboard.instance.isMetaPressed;
+          final isShift = HardwareKeyboard.instance.isShiftPressed;
 
-          String modifiers = '';
-          if (isCtrlPressed) modifiers += 'Ctrl+';
-          if (isMetaPressed) modifiers += 'Cmd+';
-          if (isShiftPressed) modifiers += 'Shift+';
+          final mods = StringBuffer();
+          if (isCtrl) mods.write('Ctrl+');
+          if (isMeta) mods.write('Cmd+');
+          if (isShift) mods.write('Shift+');
 
-          final keyLabel = event.logicalKey.keyLabel.toLowerCase();
-          final fullKey = modifiers.isEmpty ? keyLabel : '$modifiers$keyLabel';
-
-          _logEvent(fullKey);
+          final label = event.logicalKey.keyLabel;
+          _logEvent('KeyDown: $mods${label.isEmpty ? "Key" : label}');
         },
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Press any key to see it captured',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-
-                // Last Key Display
-                Card(
-                  elevation: 2,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        const Text(
-                          'Last Key Pressed',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _lastKey,
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.blue.shade700,
-                          ),
-                        ),
-                      ],
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            // Live Last Key Banner
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colorScheme.primaryContainer.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colorScheme.primaryContainer),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Last Captured Event',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _lastKey,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: colorScheme.primary,
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
 
-                // Visual Debug Toggle
-                SwitchListTile(
-                  value: _enableVisualDebug,
-                  onChanged: (value) {
-                    setState(() {
-                      _enableVisualDebug = value;
-                    });
-                  },
-                  title: const Text('Enable Visual Debug'),
-                  subtitle: const Text('Shows SnackBar with pressed key name'),
-                ),
-                const SizedBox(height: 24),
+            // ===================== BASIC USES =====================
+            const _SectionHeader(
+              title: 'Basic Uses',
+              subtitle:
+                  'Arrow navigation, Enter (SubmitIntent), Escape (EscapeIntent) & visual debug',
+            ),
+            const SizedBox(height: 12),
 
-                // Common Shortcuts
-                const Text(
-                  'Try These Common Shortcuts:',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _buildShortcutHint('Arrow Keys', 'Navigation'),
-                _buildShortcutHint('Ctrl/Cmd + S', 'Save'),
-                _buildShortcutHint('Ctrl/Cmd + C', 'Copy'),
-                _buildShortcutHint('Ctrl/Cmd + V', 'Paste'),
-                _buildShortcutHint('Escape', 'Dismiss'),
-                _buildShortcutHint('Enter', 'Submit'),
-                const SizedBox(height: 24),
-
-                // Event Log
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Event Log',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _enableVisualDebug,
+                      onChanged: (v) => setState(() => _enableVisualDebug = v),
+                      title: const Text('Enable Visual Debug'),
+                      subtitle:
+                          const Text('Shows SnackBar when keys are pressed'),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _clearLog,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: const Text('Clear'),
+                    const Divider(),
+                    const Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _ShortcutChip('↑ ↓ ← →', 'Navigate'),
+                        _ShortcutChip('Enter', 'SubmitIntent'),
+                        _ShortcutChip('Escape', 'EscapeIntent'),
+                        _ShortcutChip('⌘/Ctrl + S', 'SaveIntent'),
+                        _ShortcutChip('⌘/Ctrl + C/V', 'Copy/Paste'),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: _eventLog.isEmpty
-                      ? const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(24.0),
-                            child: Text(
-                              'No events yet. Start pressing keys!',
-                              style: TextStyle(
-                                color: Colors.grey,
-                                fontStyle: FontStyle.italic,
-                              ),
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // ===================== ADVANCED USES =====================
+            const _SectionHeader(
+              title: 'Advanced Uses',
+              subtitle:
+                  'Zoom intents (ZoomIn/ZoomOut/ResetZoom), external FocusNode preservation & live log',
+            ),
+            const SizedBox(height: 12),
+
+            // 1. Zoom Shortcuts
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '1. Zoom Shortcuts (⌘/Ctrl + / - / 0)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 96,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colorScheme.outlineVariant),
+                      ),
+                      child: Transform.scale(
+                        scale: _zoomLevel,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.indigo,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Zoom ${(_zoomLevel * 100).round()}%',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                        )
-                      : ListView.builder(
-                          itemCount: _eventLog.length,
-                          itemBuilder: (context, index) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12.0,
-                                vertical: 8.0,
-                              ),
-                              child: Text(
-                                '${index + 1}. ${_eventLog[index]}',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontFamily: 'monospace',
-                                ),
-                              ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.zoom_out, size: 18),
+                          onPressed: _zoomOut,
+                          label: const Text('Zoom Out'),
+                        ),
+                        OutlinedButton(
+                          onPressed: _resetZoom,
+                          child: const Text('Reset 100%'),
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.zoom_in, size: 18),
+                          onPressed: _zoomIn,
+                          label: const Text('Zoom In'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // 2. External FocusNode Preservation + shouldSuppressAutoRefocus
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '2. External FocusNode Preservation',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Role: ${_externalFocusNode.role} • hasFocus: ${_externalFocusNode.hasFocus} • Rebuilds: $_rebuildCounter',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: () {
+                            _externalFocusNode.requestFocus();
+                            _logEvent('Requested external FocusNode');
+                          },
+                          child: const Text('Focus Listener'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () {
+                            setState(() => _rebuildCounter++);
+                            _logEvent(
+                              'Parent rebuilt (#$_rebuildCounter) — FocusNode preserved',
                             );
                           },
+                          child: const Text('Trigger Rebuild'),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      focusNode: _inputFocusNode,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText:
+                            'Descendant TextField (suppresses auto-refocus)',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 16),
+
+            // 3. Live Keystroke Log
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '3. Live Keystroke Log (${_eventLog.length})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _eventLog.isEmpty ? null : _clearLog,
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      height: 180,
+                      decoration: BoxDecoration(
+                        color: colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colorScheme.outlineVariant),
+                      ),
+                      child: _eventLog.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Press keys or tap buttons above to log events',
+                                style: TextStyle(color: Colors.grey),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.all(10),
+                              itemCount: _eventLog.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (context, index) {
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 6),
+                                  child: Text(
+                                    '${index + 1}. ${_eventLog[index]}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildShortcutHint(String keys, String action) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.blue.shade100,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.blue.shade300),
-            ),
-            child: Text(
-              keys,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            action,
-            style: const TextStyle(fontSize: 14),
-          ),
-        ],
+class _ShortcutChip extends StatelessWidget {
+  final String keys;
+  final String action;
+
+  const _ShortcutChip(this.keys, this.action);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.blue.withValues(alpha: 0.35)),
       ),
+      child: Text(
+        '$keys → $action',
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  final String subtitle;
+
+  const _SectionHeader({required this.title, required this.subtitle});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }

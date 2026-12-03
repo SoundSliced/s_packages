@@ -204,7 +204,13 @@ class _TimeInputState extends State<TimeInput> {
   final GlobalKey _textFieldKey = GlobalKey();
 
   /// Focus node for managing input focus state and keyboard events
-  late final RoleFocusNode _focusNode;
+  late RoleFocusNode _focusNode;
+
+  /// Whether this state created and owns [_focusNode].
+  late bool _ownsFocusNode;
+
+  /// Cached input formatter list reused across builds.
+  late List<TextInputFormatter> _inputFormatters;
 
   /// Stores the original digits-only value when focus is gained (for Escape key)
   String _originalValue = '';
@@ -422,12 +428,15 @@ class _TimeInputState extends State<TimeInput> {
     _originalValue = TimeInputControllers.keepDigitsOnly(initialText);
 
     // Set up focus management and keyboard event handling
+    _ownsFocusNode = widget.externalFocusNode == null;
     _focusNode =
         widget.externalFocusNode ??
         RoleFocusNode((widget.focusRole ?? widget.title).toUpperCase());
 
     _focusNode.addListener(_onFocusChange);
     _focusNode.onKeyEvent = _handleKeyEvent;
+
+    _rebuildInputFormatters();
 
     // Auto-focus if requested - using manual approach to override default selection behavior
     if (widget.autoFocus) {
@@ -789,16 +798,14 @@ class _TimeInputState extends State<TimeInput> {
     _focusNode.unfocus();
   }
 
-  void _handleContainerTapDown(TapDownDetails details) {
-    if (_focusNode.hasFocus || !_focusNode.canRequestFocus) return;
-
-    // Any first tap inside the TimeInput container should enter focus mode
-    // and start at the first editable slot.
-    _pendingFocusEntryTap = true;
-    _focusEntryCaretTargetOffset = 0;
-    _focusNode.requestFocus();
-    _enforceFocusEntryCaretAtStart(0);
-    _lastCollapsedSelectionOffset = 0;
+  void _rebuildInputFormatters() {
+    _inputFormatters = <TextInputFormatter>[
+      TimeInputFormatter(
+        isUtc: widget.isUtc,
+        showLocalIndicator: widget.showLocalIndicator,
+        enableDebugLogs: widget.enableDebugLogs,
+      ),
+    ];
   }
 
   void _handleContainerPointerDown(PointerDownEvent event) {
@@ -846,13 +853,13 @@ class _TimeInputState extends State<TimeInput> {
     }
   }
 
-  Widget _buildClearButton() {
+  Widget _buildClearButton(ColorScheme scheme) {
     return IconButton(
       tooltip: 'Clear time',
       splashRadius: 12,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-      icon: const Icon(Icons.close_rounded, size: 12, color: Colors.red),
+      icon: Icon(Icons.close_rounded, size: 12, color: scheme.error),
       onPressed: () {
         _log(
           'CLEAR-PRESSED',
@@ -904,6 +911,28 @@ class _TimeInputState extends State<TimeInput> {
   void didUpdateWidget(TimeInput oldWidget) {
     super.didUpdateWidget(oldWidget);
 
+    if (oldWidget.externalFocusNode != widget.externalFocusNode) {
+      _focusNode.removeListener(_onFocusChange);
+      if (_focusNode.onKeyEvent == _handleKeyEvent) {
+        _focusNode.onKeyEvent = null;
+      }
+      if (_ownsFocusNode) {
+        _focusNode.dispose();
+      }
+      _ownsFocusNode = widget.externalFocusNode == null;
+      _focusNode =
+          widget.externalFocusNode ??
+          RoleFocusNode((widget.focusRole ?? widget.title).toUpperCase());
+      _focusNode.addListener(_onFocusChange);
+      _focusNode.onKeyEvent = _handleKeyEvent;
+    }
+
+    if (oldWidget.isUtc != widget.isUtc ||
+        oldWidget.showLocalIndicator != widget.showLocalIndicator ||
+        oldWidget.enableDebugLogs != widget.enableDebugLogs) {
+      _rebuildInputFormatters();
+    }
+
     // Never overwrite in-progress user editing while focused.
     // This widget intentionally uses digits-only text in focus mode.
     if (_focusNode.hasFocus) {
@@ -935,121 +964,119 @@ class _TimeInputState extends State<TimeInput> {
   void dispose() {
     tfc.removeListener(_normalizeFocusedSelection);
     tfc.dispose();
-    _focusNode.dispose();
+    _focusNode.removeListener(_onFocusChange);
+    if (_focusNode.onKeyEvent == _handleKeyEvent) {
+      _focusNode.onKeyEvent = null;
+    }
+    if (_ownsFocusNode) {
+      _focusNode.dispose();
+    }
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Box(
-    height: 80,
-    // alignment: Alignment.center,
-    child: Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _handleContainerPointerDown,
-      child: GestureDetector(
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(widget.borderRadius ?? 12);
+    return Box(
+      height: 80,
+      // alignment: Alignment.center,
+      child: Listener(
         behavior: HitTestBehavior.translucent,
-        onTapDown: _handleContainerTapDown,
-        onDoubleTapDown: _handleDoubleTapDown,
-        child: TextFormField(
-          key: _textFieldKey,
-          controller: tfc,
-          focusNode: _focusNode,
-          // autofocus: widget.autoFocus, // Using manual focus to control cursor positioning
-          keyboardType: TextInputType.number,
-          inputFormatters: [
-            TimeInputFormatter(
-              isUtc: widget.isUtc,
-              showLocalIndicator: widget.showLocalIndicator,
-              enableDebugLogs: widget.enableDebugLogs,
-            ),
-          ],
-          textAlign: TextAlign.center,
-          autovalidateMode: AutovalidateMode.onUserInteraction,
-          validator: (input) {
-            if (widget.isEmptyWhenTimeNull &&
-                (input == null || input.trim().isEmpty)) {
-              // Empty is a valid, intentional value when the field is nullable.
-              return null;
-            }
-            return TimeInputControllers.timeInputValidator(input);
-          },
+        onPointerDown: _handleContainerPointerDown,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onDoubleTapDown: _handleDoubleTapDown,
+          child: TextFormField(
+            key: _textFieldKey,
+            controller: tfc,
+            focusNode: _focusNode,
+            // autofocus: widget.autoFocus, // Using manual focus to control cursor positioning
+            keyboardType: TextInputType.number,
+            inputFormatters: _inputFormatters,
+            textAlign: TextAlign.center,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (input) {
+              if (widget.isEmptyWhenTimeNull &&
+                  (input == null || input.trim().isEmpty)) {
+                // Empty is a valid, intentional value when the field is nullable.
+                return null;
+              }
+              return TimeInputControllers.timeInputValidator(input);
+            },
 
-          onTap: _handleTap,
-          onTapOutside: _handleTapOutside,
-          onChanged: _handleTextChanged,
-          onFieldSubmitted: (_) => _handleEnterKey(), // Mobile/IME submit path
-          style: TextStyle(
-            fontSize: widget.inputFontSize ?? 16,
-            // color: widget.colorPerTitle?[widget.title] ?? Colors.red.shade800,
+            onTap: _handleTap,
+            onTapOutside: _handleTapOutside,
+            onChanged: _handleTextChanged,
+            onFieldSubmitted: (_) =>
+                _handleEnterKey(), // Mobile/IME submit path
+            style: TextStyle(
+              fontSize: widget.inputFontSize ?? 16,
+              color: scheme.onSurface,
+            ),
+            decoration:
+                (widget.inputDecoration?.copyWith(
+                  contentPadding:
+                      widget.contentPadding ??
+                      widget.inputDecoration?.contentPadding,
+                  suffixIcon: widget.showClearButton
+                      ? _buildClearButton(scheme)
+                      : widget.inputDecoration?.suffixIcon,
+                  suffixIconConstraints: widget.showClearButton
+                      ? const BoxConstraints(minWidth: 18, minHeight: 18)
+                      : widget.inputDecoration?.suffixIconConstraints,
+                )) ??
+                InputDecoration(
+                  fillColor: scheme.surfaceContainerHigh,
+                  filled: true,
+                  hintText: '(e.g., 1030)',
+                  hintStyle: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                  labelText: widget.title,
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  labelStyle: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color:
+                        widget.colorPerTitle?[widget.title] ?? scheme.primary,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: scheme.outline),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: scheme.outline),
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: scheme.error),
+                  ),
+                  focusedErrorBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: scheme.error, width: 1.5),
+                  ),
+                  contentPadding:
+                      widget.contentPadding ??
+                      const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                  suffixIcon: widget.showClearButton
+                      ? _buildClearButton(scheme)
+                      : null,
+                  suffixIconConstraints: widget.showClearButton
+                      ? const BoxConstraints(minWidth: 16, minHeight: 16)
+                      : null,
+                ),
           ),
-          decoration:
-              (widget.inputDecoration?.copyWith(
-                contentPadding:
-                    widget.contentPadding ??
-                    widget.inputDecoration?.contentPadding,
-                suffixIcon: widget.showClearButton
-                    ? _buildClearButton()
-                    : widget.inputDecoration?.suffixIcon,
-                suffixIconConstraints: widget.showClearButton
-                    ? const BoxConstraints(minWidth: 18, minHeight: 18)
-                    : widget.inputDecoration?.suffixIconConstraints,
-              )) ??
-              InputDecoration(
-                fillColor: Colors.white.withValues(alpha: 0.6),
-                filled: true,
-                hintText: '(e.g., 1030)',
-                hintStyle: TextStyle(color: Colors.grey[400], fontSize: 12),
-                labelText: widget.title,
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-                labelStyle: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color:
-                      widget.colorPerTitle?[widget.title] ??
-                      Colors.red.shade800,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    widget.borderRadius ?? 12,
-                  ),
-                  borderSide: const BorderSide(color: Colors.blueAccent),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    widget.borderRadius ?? 12,
-                  ),
-                  borderSide: const BorderSide(color: Colors.blue),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    widget.borderRadius ?? 12,
-                  ),
-                  borderSide: BorderSide(color: Colors.grey[300]!),
-                ),
-                errorBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    widget.borderRadius ?? 12,
-                  ),
-                  borderSide: const BorderSide(color: Colors.red),
-                ),
-                focusedErrorBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(
-                    widget.borderRadius ?? 12,
-                  ),
-                  borderSide: const BorderSide(color: Colors.redAccent),
-                ),
-                contentPadding:
-                    widget.contentPadding ??
-                    const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-                suffixIcon: widget.showClearButton ? _buildClearButton() : null,
-                suffixIconConstraints: widget.showClearButton
-                    ? const BoxConstraints(minWidth: 16, minHeight: 16)
-                    : null,
-              ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 //********************************* */

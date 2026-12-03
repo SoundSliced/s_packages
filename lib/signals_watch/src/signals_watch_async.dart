@@ -29,7 +29,9 @@ s.Signal<T?> _signalFromFuture<T>(
   );
   future
       .then((value) {
-        sig.value = value;
+        if (!sig.disposed) {
+          sig.value = value;
+        }
       })
       .catchError((Object error, StackTrace stack) {
         onError?.call(error, stack);
@@ -69,7 +71,9 @@ s.Signal<T?> _signalFromStream<T>(
   late final StreamSubscription<T> sub;
   sub = stream.listen(
     (event) {
-      sig.value = event;
+      if (!sig.disposed) {
+        sig.value = event;
+      }
     },
     onError: (Object error, StackTrace stack) {
       onError?.call(error, stack);

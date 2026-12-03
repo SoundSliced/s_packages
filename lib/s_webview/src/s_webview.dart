@@ -24,9 +24,12 @@ class SWebViewConfig {
   /// Automatically detect frame restrictions and apply proxy only when needed.
   final bool autoDetectFrameRestrictions;
 
-  /// List of CORS proxies used as fallback on web platform.
+  /// List of CORS proxies used on the web platform when a site forbids
+  /// iframe embedding.
   ///
-  /// ⚠️ Avoid using public proxies for sensitive or authenticated content.
+  /// There is no built-in default proxy (`const []`). Deploy or run the
+  /// self-hosted Cloudflare Worker in `lib/s_webview/proxy_worker/` and pass
+  /// its URL (e.g. `https://<your-worker>.workers.dev/?url=`) here.
   final List<String> corsProxyUrls;
 
   /// Domains known to block iframe embedding.
@@ -41,13 +44,17 @@ class SWebViewConfig {
   /// Optional custom HTTP headers to be sent with requests routed through a CORS proxy.
   final Map<String, String>? proxyHeaders;
 
+  /// Timeout for each CORS proxy fetch attempt (default 8 seconds).
+  final Duration proxyTimeout;
+
+  /// When true, loads proxied pages by pointing the iframe `src` directly at
+  /// the worker with `render=html` (using Cloudflare `HTMLRewriter`) instead of
+  /// fetching the HTML in Dart and loading via `srcdoc`.
+  final bool useWorkerRenderedMode;
+
   const SWebViewConfig({
     this.autoDetectFrameRestrictions = true,
-    this.corsProxyUrls = const [
-      'https://api.codetabs.com/v1/proxy?quest=',
-      'https://corsproxy.io/?url=',
-      'https://api.allorigins.win/raw?url=',
-    ],
+    this.corsProxyUrls = const [],
     this.knownRestrictedDomains = const {
       'google.com',
       'github.com',
@@ -60,10 +67,19 @@ class SWebViewConfig {
       'reddit.com',
       'amazon.com',
       'ebay.com',
+      'youtube.com',
+      'stackoverflow.com',
+      'nytimes.com',
+      'ycombinator.com',
+      'pub.dev',
+      'flutter.dev',
+      'dart.dev',
     },
     this.proxyCacheTtl = const Duration(days: 7),
     this.cacheProxyByHost = true,
     this.proxyHeaders,
+    this.proxyTimeout = const Duration(seconds: 8),
+    this.useWorkerRenderedMode = false,
   });
 }
 
@@ -92,67 +108,20 @@ class _RestrictionCacheEntry {
 class _ProxyFetchResult {
   final String html;
   final String proxyBase;
+  final String finalUrl;
 
-  const _ProxyFetchResult({required this.html, required this.proxyBase});
+  const _ProxyFetchResult({
+    required this.html,
+    required this.proxyBase,
+    required this.finalUrl,
+  });
 }
 
-class _ProxyHealthSnapshot {
-  final int errorCount;
-  final int swallowedCount;
-  final int unhandledRejectionCount;
-  final int pluginFailureCount;
-  final List<String> recentMessages;
+class _RestrictionPlan {
+  final bool needsProxy;
+  final _ProxyFetchResult? prefetched;
 
-  const _ProxyHealthSnapshot({
-    required this.errorCount,
-    required this.swallowedCount,
-    required this.unhandledRejectionCount,
-    required this.pluginFailureCount,
-    required this.recentMessages,
-  });
-
-  bool get hasSevereRuntimeIssues {
-    if (pluginFailureCount > 0) return true;
-    if (errorCount >= 6) return true;
-    if (swallowedCount >= 6) return true;
-    if (unhandledRejectionCount >= 3) return true;
-
-    return recentMessages.any(
-      (m) =>
-          m.contains('unlegal embed') ||
-          m.contains('idbfactory') ||
-          m.contains('plugin'),
-    );
-  }
-
-  static const empty = _ProxyHealthSnapshot(
-    errorCount: 0,
-    swallowedCount: 0,
-    unhandledRejectionCount: 0,
-    pluginFailureCount: 0,
-    recentMessages: <String>[],
-  );
-
-  factory _ProxyHealthSnapshot.fromJson(Map<String, dynamic> json) {
-    final messagesRaw = json['messages'];
-    final messages = messagesRaw is List
-        ? messagesRaw.map((e) => e.toString().toLowerCase()).toList()
-        : const <String>[];
-
-    int readInt(String key) {
-      final value = json[key];
-      if (value is num) return value.toInt();
-      return int.tryParse(value?.toString() ?? '') ?? 0;
-    }
-
-    return _ProxyHealthSnapshot(
-      errorCount: readInt('errors'),
-      swallowedCount: readInt('swallowedErrors'),
-      unhandledRejectionCount: readInt('unhandledRejections'),
-      pluginFailureCount: readInt('pluginFailures'),
-      recentMessages: messages,
-    );
-  }
+  const _RestrictionPlan({required this.needsProxy, this.prefetched});
 }
 
 class SWebView extends StatefulWidget {
@@ -449,12 +418,10 @@ class _SWebViewState extends State<SWebView> {
   bool _ownsController = false;
   bool? isLoaded;
   bool _isUsingProxy = false;
-  int _proxyHealthProbeGeneration = 0;
-  bool _proxyAdaptiveRetriedCurrentLoad = false;
-  bool _proxyHealthTelemetryUnsupported = false;
+  int _loadToken = 0;
 
   void _log(String message) {
-    // Intentionally no-op: verbose internal debug logging has been removed.
+    SWebViewDebug.log(message);
   }
 
   @override
@@ -468,14 +435,19 @@ class _SWebViewState extends State<SWebView> {
   Future<void> _initializeWithCache() async {
     // Skip cache loading in test mode to avoid SharedPreferences dependency
     if (!WebViewController.isTestMode) {
-      await _loadCache(showDebugLogs: widget.showDebugLogs);
+      await _ensureCacheLoaded(showDebugLogs: widget.showDebugLogs);
     }
-    await initialisation();
+    if (!mounted) return;
+    await _load(widget.url, forceInit: true);
   }
 
   /// Cache for frame restriction detection
   /// Maps URL/host keys to whether they require a proxy.
   static final Map<String, _RestrictionCacheEntry> _restrictionCache = {};
+
+  /// Whether the restriction probe failed in this session; not persisted.
+  static bool _sessionProxyDown = false;
+  static Future<void>? _cacheLoadFuture;
   static const String _cacheKey = 'swebview_restriction_cache';
 
   static String cacheKeyFromUrl(String rawUrl, {required bool cacheByHost}) {
@@ -508,6 +480,25 @@ class _SWebViewState extends State<SWebView> {
   String _cacheKeyFor(String url) =>
       cacheKeyFromUrl(url, cacheByHost: _cacheByHost);
 
+  bool _isKnownRestrictedHost(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return SWebViewProxyHtmlUtils.isKnownRestrictedDomain(
+      host,
+      _knownRestrictedDomains,
+    );
+  }
+
+  _RestrictionCacheEntry? _lookupCachedEntry(String url) {
+    final primaryKey = _cacheKeyFor(url);
+    final primary = _restrictionCache[primaryKey];
+    if (primary != null) return primary;
+    if (!_cacheByHost) {
+      final hostKey = cacheKeyFromUrl(url, cacheByHost: true);
+      return _restrictionCache[hostKey];
+    }
+    return null;
+  }
+
   bool _isEntryFresh(_RestrictionCacheEntry entry) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final age = now - entry.updatedAtMillis;
@@ -522,6 +513,11 @@ class _SWebViewState extends State<SWebView> {
     await _saveCache(showDebugLogs: widget.showDebugLogs);
   }
 
+  /// Load restriction cache from persistent storage once per app run.
+  static Future<void> _ensureCacheLoaded({bool showDebugLogs = false}) {
+    return _cacheLoadFuture ??= _loadCache(showDebugLogs: showDebugLogs);
+  }
+
   /// Load restriction cache from persistent storage
   static Future<void> _loadCache({bool showDebugLogs = false}) async {
     try {
@@ -530,8 +526,8 @@ class _SWebViewState extends State<SWebView> {
 
       if (cacheJson != null) {
         final Map<String, dynamic> decoded = json.decode(cacheJson);
-        _restrictionCache.clear();
         decoded.forEach((key, value) {
+          if (_restrictionCache.containsKey(key)) return;
           if (value is bool) {
             _restrictionCache[key] = _RestrictionCacheEntry(
               needsProxy: value,
@@ -564,466 +560,267 @@ class _SWebViewState extends State<SWebView> {
     }
   }
 
-  /// Detects frame restrictions by testing with each CORS proxy
-  /// Uses known domain rules and response headers/content hints.
-  /// Returns true if we should use proxy, false for direct load
-  Future<bool> _checkHeadersForRestrictions(String url) async {
-    if (!kIsWeb) return false; // Native platforms don't need proxy
+  /// Detects frame restrictions using known domains, cache, or a single
+  /// probe through the first configured CORS proxy. When the probe confirms
+  /// a restriction and returns an HTML body, [prefetched] carries it so the
+  /// caller does not have to fetch the page a second time.
+  Future<_RestrictionPlan> _resolveLoadPlan(String url) async {
+    if (!kIsWeb) return const _RestrictionPlan(needsProxy: false);
+
+    if (web_utils.isCrossOriginIsolatedWithoutCredentialless()) {
+      _log('Cross-origin isolated without credentialless support -> proxy');
+      return const _RestrictionPlan(needsProxy: true);
+    }
 
     final cacheKey = _cacheKeyFor(url);
 
-    _log('━━━ [SWebView] _checkHeadersForRestrictions ━━━');
-    _log('  url      : $url');
-    _log('  cacheKey : $cacheKey');
-
-    // Check configured known restricted domains first.
-    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    final isKnownRestricted = _knownRestrictedDomains.any(
-      (domain) => host.endsWith(domain),
-    );
-    if (isKnownRestricted) {
-      _log('  → Known restricted domain: $host  [needs proxy=true]');
-      await _cacheRestriction(cacheKey, true);
-      return true;
+    // Known restricted domains are never persisted to SharedPreferences so
+    // "Clear URL from Proxy" isn't a no-op.
+    if (_isKnownRestrictedHost(url)) {
+      _log('Known restricted domain for $url -> proxy');
+      return const _RestrictionPlan(needsProxy: true);
     }
 
-    // Check cache first
-    final cachedEntry = _restrictionCache[cacheKey];
+    // Check cache first (supports both host-keyed and full-URL-keyed entries).
+    final cachedEntry = _lookupCachedEntry(url);
     if (cachedEntry != null && _isEntryFresh(cachedEntry)) {
-      _log(
-        '  → Cache hit: needsProxy=${cachedEntry.needsProxy}  (age ${DateTime.now().millisecondsSinceEpoch - cachedEntry.updatedAtMillis}ms)',
-      );
-      return cachedEntry.needsProxy;
+      return _RestrictionPlan(needsProxy: cachedEntry.needsProxy);
     }
     if (cachedEntry != null && !_isEntryFresh(cachedEntry)) {
-      _log('  → Cache entry stale – removing');
       _restrictionCache.remove(cacheKey);
     }
 
+    final probeProxy = _corsProxyUrls.firstOrNull;
+    if (probeProxy == null || _sessionProxyDown) {
+      return const _RestrictionPlan(needsProxy: false);
+    }
+
     try {
-      _log(
-        '  → No cache hit – probing via proxy (${_corsProxyUrls.isNotEmpty ? _corsProxyUrls[0] : 'none'})',
-      );
+      final proxyUrl = SWebViewProxyHtmlUtils.buildProxiedUrl(probeProxy, url);
+      final response = await http
+          .get(Uri.parse(proxyUrl), headers: widget.config.proxyHeaders)
+          .timeout(const Duration(seconds: 3));
 
-      // Test via proxy and inspect headers for frame restrictions.
-      if (_corsProxyUrls.isNotEmpty) {
-        try {
-          final proxyUrl = SWebViewProxyHtmlUtils.buildProxiedUrl(
-            _corsProxyUrls[0],
-            url,
+      if (response.statusCode == 200) {
+        final xFrameOptions =
+            response.headers['x-frame-options']?.toLowerCase() ?? '';
+        final csp = response.headers['content-security-policy'] ?? '';
+
+        final hasRestrictedXFrame =
+            xFrameOptions.contains('deny') ||
+            xFrameOptions.contains('sameorigin');
+        final hasRestrictedCsp =
+            SWebViewProxyHtmlUtils.isCspFrameAncestorsRestricted(csp);
+
+        final shouldUseProxy = hasRestrictedXFrame || hasRestrictedCsp;
+        await _cacheRestriction(cacheKey, shouldUseProxy);
+
+        if (shouldUseProxy) {
+          final decodedBody = SWebViewProxyHtmlUtils.decodeResponseBody(
+            response.bodyBytes,
+            response.headers,
           );
-
-          _log('  → Probe request: $proxyUrl');
-          final sw = Stopwatch()..start();
-          final response = await http
-              .get(Uri.parse(proxyUrl), headers: widget.config.proxyHeaders)
-              .timeout(const Duration(seconds: 3));
-          sw.stop();
-          _log(
-            '  → Probe response: HTTP ${response.statusCode}  (${sw.elapsedMilliseconds}ms, ${response.bodyBytes.length} bytes)',
-          );
-
-          if (response.statusCode == 200) {
-            final xFrameOptions =
-                response.headers['x-frame-options']?.toLowerCase() ?? '';
-            final csp =
-                response.headers['content-security-policy']?.toLowerCase() ??
-                '';
-            final body = response.body.toLowerCase();
-
-            final hasRestrictedXFrame =
-                xFrameOptions.contains('deny') ||
-                xFrameOptions.contains('sameorigin');
-            final hasRestrictedCsp =
-                csp.contains('frame-ancestors') &&
-                (csp.contains("'none'") ||
-                    csp.contains("'self'") ||
-                    csp.contains('none'));
-            final bodySignalsFrameRestriction =
-                body.contains('x-frame-options') ||
-                body.contains('refused to connect') ||
-                body.contains('frame-ancestors');
-
-            _log(
-              '  → X-Frame-Options : "$xFrameOptions"  restricted=$hasRestrictedXFrame',
-            );
-            _log(
-              '  → CSP             : "${csp.length > 120 ? '${csp.substring(0, 120)}…' : csp}"  restricted=$hasRestrictedCsp',
-            );
-            _log('  → Body signals    : $bodySignalsFrameRestriction');
-
-            final shouldUseProxy =
-                hasRestrictedXFrame ||
-                hasRestrictedCsp ||
-                bodySignalsFrameRestriction;
-
-            _log('  → Result: needsProxy=$shouldUseProxy');
-            await _cacheRestriction(cacheKey, shouldUseProxy);
-            return shouldUseProxy;
-          }
-        } catch (e) {
-          _log('  → Probe failed: $e');
-        }
-      }
-
-      // Default: assume no restrictions and try direct load
-      _log('  → Defaulting to direct load (no restriction signal)');
-      await _cacheRestriction(cacheKey, false);
-      return false;
-    } catch (e) {
-      _log('  → Restriction check threw: $e – defaulting to direct load');
-      await _cacheRestriction(cacheKey, false);
-      return false;
-    }
-  }
-
-  /// Detects if a page loaded successfully by checking URL and loading state
-  /// Returns true if page appears to be blocked/failed, false if it loaded
-  /// Fetches page source through CORS proxy with fallback (web platform only)
-  Future<_ProxyFetchResult?> _fetchPageSourceViaProxy(String url) async {
-    if (!kIsWeb) {
-      return null; // Not on web, don't fetch
-    }
-
-    _log('━━━ [SWebView] _fetchPageSourceViaProxy ━━━');
-    _log('  url          : $url');
-    _log('  proxy count  : ${_corsProxyUrls.length}');
-    for (int k = 0; k < _corsProxyUrls.length; k++) {
-      _log('  proxy[$k]     : ${_corsProxyUrls[k]}');
-    }
-
-    for (int i = 0; i < _corsProxyUrls.length; i++) {
-      try {
-        final proxyBase = _corsProxyUrls[i];
-        final proxiedUrl = SWebViewProxyHtmlUtils.buildProxiedUrl(
-          proxyBase,
-          url,
-        );
-
-        _log('  ─── Attempt proxy[$i]: $proxyBase');
-        _log('    fetch URL : $proxiedUrl');
-
-        final sw = Stopwatch()..start();
-        final response = await http
-            .get(Uri.parse(proxiedUrl), headers: widget.config.proxyHeaders)
-            .timeout(const Duration(seconds: 15));
-        sw.stop();
-
-        _log(
-          '    HTTP ${response.statusCode}  (${sw.elapsedMilliseconds}ms, ${response.bodyBytes.length} bytes)',
-        );
-        _log('    content-type : ${response.headers['content-type'] ?? '–'}');
-
-        if (response.statusCode == 200) {
           final normalized = SWebViewProxyHtmlUtils.normalizeProxyHtml(
-            response.body,
+            decodedBody,
             headers: response.headers,
           );
-
-          final looksHtml = SWebViewProxyHtmlUtils.looksLikeHtml(normalized);
-          final needsPathFriendlyProxy =
-              SWebViewProxyHtmlUtils.requiresPathFriendlyProxy(normalized);
-          final isQueryStyleProxy =
-              SWebViewProxyHtmlUtils.isQueryStyleProxyBase(proxyBase);
-
-          _log('    looksLikeHtml           : $looksHtml');
-          _log('    requiresPathFriendly    : $needsPathFriendlyProxy');
-          _log('    isQueryStyleProxy       : $isQueryStyleProxy');
-          _log('    normalized length       : ${normalized.length} chars');
-          if (normalized.length > 200) {
-            _log(
-              '    normalized preview      : ${normalized.substring(0, 200).replaceAll('\n', ' ')}…',
+          if (SWebViewProxyHtmlUtils.looksLikeHtml(normalized)) {
+            final finalUrlHeader = response.headers['x-final-url']?.trim();
+            final effectiveUrl =
+                (finalUrlHeader != null && finalUrlHeader.isNotEmpty)
+                ? finalUrlHeader
+                : url;
+            return _RestrictionPlan(
+              needsProxy: true,
+              prefetched: _ProxyFetchResult(
+                html: normalized,
+                proxyBase: probeProxy,
+                finalUrl: effectiveUrl,
+              ),
             );
           }
-
-          if (needsPathFriendlyProxy && isQueryStyleProxy) {
-            // Only skip if there is a path-style proxy still available in the list.
-            // If all remaining proxies are also query-style, use this one and
-            // rely on the absolute <base> tag to resolve module imports correctly.
-            final hasNextPathStyleProxy = _corsProxyUrls
-                .skip(i + 1)
-                .any((p) => !SWebViewProxyHtmlUtils.isQueryStyleProxyBase(p));
-            if (hasNextPathStyleProxy) {
-              _log(
-                '    → Skipping: query-style proxy; a path-style proxy is available next.',
-              );
-              continue;
-            }
-            _log(
-              '    → No path-style proxy available; using query-style proxy '
-              'with absolute <base> fallback for module resolution.',
-            );
-          }
-
-          _log('    → Selected proxy[$i] for final load');
-          return _ProxyFetchResult(html: normalized, proxyBase: proxyBase);
-        } else {
-          throw Exception('Proxy returned status ${response.statusCode}');
         }
-      } catch (e) {
-        _log('    → proxy[$i] failed: $e');
-
-        if (i == _corsProxyUrls.length - 1) {
-          _log(
-            '  → All ${_corsProxyUrls.length} proxies exhausted – returning null',
-          );
-          return null;
-        }
-        continue;
+        return _RestrictionPlan(needsProxy: shouldUseProxy);
       }
+    } catch (e) {
+      _log('Restriction probe failed (disabling probe for session): $e');
+      _sessionProxyDown = true;
     }
 
-    return null;
+    return const _RestrictionPlan(needsProxy: false);
   }
 
-  Uri _buildProxyDataUriOrThrow({
-    required String pageSource,
-    required String originalUrl,
-    required String proxyBase,
-    bool forceRewriteResources = false,
-  }) {
-    _log('━━━ [SWebView] _buildProxyDataUriOrThrow ━━━');
-    _log('  originalUrl    : $originalUrl');
-    _log('  proxyBase      : $proxyBase');
-    _log('  pageSource len : ${pageSource.length} chars');
+  /// Fetches page source through CORS proxy with parallel race & cancellation.
+  Future<_ProxyFetchResult?> _fetchPageSourceViaProxy(String url) async {
+    if (!kIsWeb) return null;
 
-    var html = SWebViewProxyHtmlUtils.injectBaseTagIfMissing(
-      pageSource,
-      originalUrl,
-    );
-    _log('  after injectBase len   : ${html.length} chars');
+    final proxies = _corsProxyUrls;
+    if (proxies.isEmpty) return null;
 
-    final isModulePage = SWebViewProxyHtmlUtils.requiresPathFriendlyProxy(html);
-    final isQueryProxy = SWebViewProxyHtmlUtils.isQueryStyleProxyBase(
-      proxyBase,
-    );
-    _log('  isModulePage           : $isModulePage');
-    _log('  isQueryProxy           : $isQueryProxy');
+    final completer = Completer<_ProxyFetchResult?>();
+    final abortCompleter = Completer<void>();
+    final client = http.Client();
+    var pending = proxies.length;
 
-    if (!forceRewriteResources && isModulePage && isQueryProxy) {
-      // Module/importmap pages rely on the browser's own module resolution.
-      // Routing sub-resources through a query-style proxy breaks relative imports
-      // inside JS modules (e.g. `import "./utils.js"` resolves wrongly against
-      // `proxy.com/?url=...index.js`). Instead, the absolute <base href> injected
-      // above lets the browser resolve all relative URLs directly against the
-      // original origin – which typically serves static assets with CORS headers.
-      _log(
-        '  → Skipping resource rewrite: relying on <base> for module resolution',
-      );
-    } else {
-      if (forceRewriteResources && isModulePage && isQueryProxy) {
-        _log(
-          '  → Adaptive mode: forcing resource rewrite even on module/query proxy',
-        );
+    void abortRemaining() {
+      if (!abortCompleter.isCompleted) {
+        abortCompleter.complete();
       }
-      html = SWebViewProxyHtmlUtils.rewriteHtmlResourceUrlsForProxy(
-        html,
-        originalUrl: originalUrl,
-        proxyBase: proxyBase,
-      );
-      _log('  after rewriteResources : ${html.length} chars');
+      client.close();
     }
 
-    html = SWebViewProxyHtmlUtils.injectProxyCompatibilityScript(html);
-    _log('  after injectCompat     : ${html.length} chars');
+    void settle() {
+      pending--;
+      if (pending == 0 && !completer.isCompleted) {
+        abortRemaining();
+        completer.complete(null);
+      }
+    }
+
+    for (var i = 0; i < proxies.length; i++) {
+      final proxyBase = proxies[i];
+      final proxiedUrl = SWebViewProxyHtmlUtils.buildProxiedUrl(proxyBase, url);
+      final req = http.AbortableRequest(
+        'GET',
+        Uri.parse(proxiedUrl),
+        abortTrigger: abortCompleter.future,
+      );
+      if (widget.config.proxyHeaders != null) {
+        req.headers.addAll(widget.config.proxyHeaders!);
+      }
+
+      client
+          .send(req)
+          .then((streamed) => http.Response.fromStream(streamed))
+          .timeout(widget.config.proxyTimeout)
+          .then((response) {
+            if (completer.isCompleted) return;
+            if (response.statusCode != 200) return;
+
+            final decodedBody = SWebViewProxyHtmlUtils.decodeResponseBody(
+              response.bodyBytes,
+              response.headers,
+            );
+            final normalized = SWebViewProxyHtmlUtils.normalizeProxyHtml(
+              decodedBody,
+              headers: response.headers,
+            );
+            if (!SWebViewProxyHtmlUtils.looksLikeHtml(normalized)) return;
+
+            final finalUrlHeader = response.headers['x-final-url']?.trim();
+            final effectiveUrl =
+                (finalUrlHeader != null && finalUrlHeader.isNotEmpty)
+                ? finalUrlHeader
+                : url;
+
+            abortRemaining();
+            completer.complete(
+              _ProxyFetchResult(
+                html: normalized,
+                proxyBase: proxyBase,
+                finalUrl: effectiveUrl,
+              ),
+            );
+          })
+          .catchError((Object e) {
+            _log('Proxy[$i] failed: $e');
+          })
+          .whenComplete(settle);
+    }
+
+    return completer.future;
+  }
+
+  String _buildProxyHtmlOrThrow({
+    required String pageSource,
+    required String finalUrl,
+    required String proxyBase,
+  }) {
+    var html = SWebViewProxyHtmlUtils.injectBaseTagIfMissing(
+      pageSource,
+      finalUrl,
+    );
+
+    html = SWebViewProxyHtmlUtils.injectProxyCompatibilityScript(
+      html,
+      proxyBase: proxyBase,
+    );
 
     if (widget.darkMode) {
       html = _injectDarkModeStyleBlock(html);
-      _log('  after dark mode style inject : ${html.length} chars');
     }
 
-    final isIncompat = SWebViewProxyHtmlUtils.isLikelyProxyIncompatibleDocument(
-      html,
-    );
-    _log('  isProxyIncompatible    : $isIncompat');
-
-    if (isIncompat) {
+    if (SWebViewProxyHtmlUtils.isLikelyProxyIncompatibleDocument(html)) {
       throw _ProxyIncompatibleDocumentException(
         'Proxy-injected page requires first-party origin (likely anti-bot/challenge page). '
         'Use Open in New Tab for this URL.',
       );
     }
 
-    final encoded = base64.encode(utf8.encode(html));
-    _log('  data URI base64 len    : ${encoded.length} chars');
-    _log(
-      '  data URI preview       : data:text/html;base64,${encoded.substring(0, encoded.length.clamp(0, 80))}…',
-    );
-    return Uri.parse('data:text/html;base64,$encoded');
+    return html;
   }
 
   Future<void> _loadThroughProxy(
     String url, {
     required bool useInitController,
-    required bool forceRewriteResources,
-    bool enableAdaptiveMonitoring = true,
+    required int loadToken,
+    _ProxyFetchResult? prefetched,
   }) async {
+    if (_corsProxyUrls.isEmpty) {
+      throw Exception(
+        'Embedding is restricted by this site and no CORS proxy is configured.',
+      );
+    }
+
     _isUsingProxy = true;
-    final fetched = await _fetchPageSourceViaProxy(url);
+
+    if (widget.config.useWorkerRenderedMode) {
+      final proxied = SWebViewProxyHtmlUtils.buildProxiedUrl(
+        _corsProxyUrls.first,
+        url,
+      );
+      final workerUri = Uri.parse(proxied);
+      final renderUri = workerUri.replace(
+        queryParameters: {...workerUri.queryParameters, 'render': 'html'},
+      );
+      if (useInitController) {
+        await _initControllerWithUri(renderUri);
+      } else {
+        await webViewController!.go(uri: renderUri);
+      }
+      return;
+    }
+
+    final fetched = prefetched ?? await _fetchPageSourceViaProxy(url);
+    if (!mounted || loadToken != _loadToken) return;
 
     if (fetched == null) {
       throw Exception('Failed to load via proxy');
     }
 
-    _log('  → Building data URI (proxyBase=${fetched.proxyBase})');
-    final dataUri = _buildProxyDataUriOrThrow(
+    final html = _buildProxyHtmlOrThrow(
       pageSource: fetched.html,
-      originalUrl: url,
+      finalUrl: fetched.finalUrl,
       proxyBase: fetched.proxyBase,
-      forceRewriteResources: forceRewriteResources,
     );
 
-    _log('  → Loading data URI into controller');
+    final baseUri = Uri.tryParse(fetched.finalUrl) ?? Uri.parse(url);
     if (useInitController) {
-      await _initControllerWithUri(dataUri);
+      await _initControllerWithUri(baseUri, initialHtml: html);
     } else {
-      await webViewController!.go(uri: dataUri);
+      await webViewController!.loadHtmlString(html, baseUri: baseUri);
     }
-
-    if (kIsWeb && enableAdaptiveMonitoring) {
-      final generation = ++_proxyHealthProbeGeneration;
-      unawaited(
-        _monitorProxyRuntimeAndAdapt(
-          url: url,
-          generation: generation,
-          forceRewriteResources: forceRewriteResources,
-          useInitController: useInitController,
-        ),
-      );
-    }
-  }
-
-  Future<void> _monitorProxyRuntimeAndAdapt({
-    required String url,
-    required int generation,
-    required bool forceRewriteResources,
-    required bool useInitController,
-  }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1800));
-    if (!mounted ||
-        !_isUsingProxy ||
-        generation != _proxyHealthProbeGeneration) {
-      return;
-    }
-
-    final snapshot = await _readProxyHealthSnapshot();
-    if (snapshot == null) {
-      return;
-    }
-    _log(
-      '  → proxy health: errors=${snapshot.errorCount}, '
-      'swallowed=${snapshot.swallowedCount}, '
-      'rejections=${snapshot.unhandledRejectionCount}, '
-      'pluginFailures=${snapshot.pluginFailureCount}',
-    );
-
-    if (!snapshot.hasSevereRuntimeIssues) {
-      return;
-    }
-
-    if (_proxyAdaptiveRetriedCurrentLoad || forceRewriteResources) {
-      _log('  → proxy health degraded; adaptive retry already consumed');
-      return;
-    }
-
-    _proxyAdaptiveRetriedCurrentLoad = true;
-    _log(
-      '  → proxy health degraded; running one-shot adaptive retry '
-      '(forcing resource rewrite strategy)',
-    );
-
-    try {
-      await _loadThroughProxy(
-        url,
-        useInitController: useInitController,
-        forceRewriteResources: true,
-        enableAdaptiveMonitoring: false,
-      );
-    } catch (e) {
-      _log('  → adaptive proxy retry failed: $e');
-    }
-  }
-
-  Future<_ProxyHealthSnapshot?> _readProxyHealthSnapshot() async {
-    if (webViewController == null || webViewController!.is_init == false) {
-      return _ProxyHealthSnapshot.empty;
-    }
-
-    if (!webViewController!.is_mobile) {
-      return _ProxyHealthSnapshot.empty;
-    }
-
-    if (_proxyHealthTelemetryUnsupported) {
-      return null;
-    }
-
-    try {
-      final dynamic raw = await webViewController!.webview_mobile_controller
-          .runJavaScriptReturningResult('''
-            (function(){
-              try {
-                var stats = window.__swebviewCompatStats || {};
-                return JSON.stringify(stats);
-              } catch (_) {
-                return '{}';
-              }
-            })();
-          ''');
-
-      String payload;
-      if (raw == null) {
-        payload = '{}';
-      } else if (raw is String) {
-        final trimmed = raw.trim();
-        if (trimmed.length >= 2 &&
-            ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-                (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
-          payload = trimmed.substring(1, trimmed.length - 1);
-        } else {
-          payload = trimmed;
-        }
-      } else {
-        payload = raw.toString();
-      }
-
-      final decoded = json.decode(payload);
-      if (decoded is Map<String, dynamic>) {
-        return _ProxyHealthSnapshot.fromJson(decoded);
-      }
-      if (decoded is Map) {
-        return _ProxyHealthSnapshot.fromJson(
-          Map<String, dynamic>.from(decoded),
-        );
-      }
-    } on UnimplementedError {
-      _proxyHealthTelemetryUnsupported = true;
-      _log(
-        '  → proxy health probe disabled: JS result API not implemented on this platform',
-      );
-      return null;
-    } catch (e) {
-      final message = e.toString().toLowerCase();
-      if (message.contains('runjavascriptreturningresult') &&
-          message.contains('not implemented')) {
-        _proxyHealthTelemetryUnsupported = true;
-        _log(
-          '  → proxy health probe disabled: JS result API not implemented on this platform',
-        );
-        return null;
-      }
-      _log('  → failed to read proxy health snapshot: $e');
-    }
-
-    return _ProxyHealthSnapshot.empty;
   }
 
   void _updateIframeTheme() {
     if (!kIsWeb) return;
     final filter = widget.darkMode ? 'invert(1) hue-rotate(180deg)' : 'none';
     final currentUri = webViewController?.currentUrlNotifier.value;
-    if (currentUri != null) {
-      web_utils.applyIframeFilter(currentUri.toString(), filter);
-    }
+    web_utils.applyIframeFilter(
+      currentUri?.toString() ?? '',
+      filter,
+      iframe: webViewController?.webIframe,
+    );
   }
 
   String _injectDarkModeStyleBlock(String html) {
@@ -1044,18 +841,16 @@ class _SWebViewState extends State<SWebView> {
   }
 
   Widget _buildFallbackUI() {
+    final hasProxy = _corsProxyUrls.isNotEmpty;
+
     Future<void> onRetryWithProxy() async {
+      if (!hasProxy) return;
       await SWebView.retryWithProxy(
         widget.url,
         showDebugLogs: widget.showDebugLogs,
       );
-      if (mounted) {
-        setState(() {
-          isLoaded = null;
-          _isUsingProxy = true;
-        });
-      }
-      await _loadUrl(widget.url);
+      if (!mounted) return;
+      await _load(widget.url, forceInit: false);
     }
 
     void onOpenInNewTab() {
@@ -1107,7 +902,7 @@ class _SWebViewState extends State<SWebView> {
               ),
               const SizedBox(height: 16),
               Text(
-                "This website prevents other applications from embedding it directly. You can try loading it through our secure CORS proxy or open it in a new browser tab.",
+                "This website prevents other applications from embedding it directly. You can open it in a new browser tab or configure a CORS proxy.",
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   height: 1.5,
@@ -1118,7 +913,7 @@ class _SWebViewState extends State<SWebView> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!_isUsingProxy) ...[
+                  if (hasProxy && !_isUsingProxy) ...[
                     FilledButton.icon(
                       onPressed: onRetryWithProxy,
                       icon: const Icon(Icons.vpn_lock, size: 18),
@@ -1168,11 +963,12 @@ class _SWebViewState extends State<SWebView> {
     }
   }
 
-  Future<void> _initControllerWithUri(Uri uri) async {
+  Future<void> _initControllerWithUri(Uri uri, {String? initialHtml}) async {
     _ensureController();
     await webViewController!.init(
       context: context,
       uri: uri,
+      initialHtml: initialHtml,
       setState: (fn) {
         if (mounted) {
           setState(fn);
@@ -1189,19 +985,28 @@ class _SWebViewState extends State<SWebView> {
         widget.onPageFinished?.call(pageUri);
       },
       onNavigationRequest: widget.onNavigationRequest,
+      onWebNavigateRequest: _handleWebNavigateRequest,
       onJavaScriptMessage: widget.onJavaScriptMessage,
     );
   }
 
-  /// Detects if a URL requires CORS proxy by checking HTTP response headers
-  /// Checks for: X-Frame-Options (DENY, SAMEORIGIN) and CSP frame-ancestors
-  /// Returns true if CORS proxy should be used, false for direct load
-  Future<void> initialisation() async {
-    _log('━━━ [SWebView] initialisation ━━━');
-    _log('  url                      : ${widget.url}');
-    _log('  kIsWeb                   : $kIsWeb');
-    _log('  autoDetectRestrictions   : $_autoDetectFrameRestrictions');
-    _log('  platform                 : ${defaultTargetPlatform.name}');
+  void _handleWebNavigateRequest(String nextUrl) {
+    final uri = Uri.tryParse(nextUrl);
+    if (uri == null) return;
+    final decision = widget.onNavigationRequest?.call(uri);
+    if (decision == SWebViewNavigationDecision.prevent) return;
+    unawaited(_load(nextUrl, forceInit: false));
+  }
+
+  /// Unified load pipeline for initial load and subsequent URL changes.
+  /// Guards against overlapping loads using [_loadToken].
+  Future<void> _load(String url, {required bool forceInit}) async {
+    final useInitController =
+        forceInit ||
+        webViewController == null ||
+        webViewController!.is_init == false;
+    final loadToken = ++_loadToken;
+
     try {
       if (mounted) {
         setState(() {
@@ -1210,205 +1015,79 @@ class _SWebViewState extends State<SWebView> {
       }
       _ensureController();
 
-      // In test mode, skip all network calls and just mark as loaded
       if (WebViewController.isTestMode) {
-        _log('  → Test mode active – skipping network');
-        await _initControllerWithUri(Uri.parse(widget.url));
-        if (mounted) {
-          setState(() {
-            isLoaded = true;
-          });
-          widget.onLoaded?.call();
+        if (useInitController) {
+          await _initControllerWithUri(Uri.parse(url));
         }
-        return;
-      }
-
-      if (kIsWeb && _autoDetectFrameRestrictions) {
-        _proxyAdaptiveRetriedCurrentLoad = false;
-        // Check cache first
-        bool needsProxy;
-        final cacheKey = _cacheKeyFor(widget.url);
-        final cached = _restrictionCache[cacheKey];
-        if (cached != null && _isEntryFresh(cached)) {
-          needsProxy = cached.needsProxy;
-          _log('  → Cache hit: needsProxy=$needsProxy');
-        } else {
-          _log('  → No cache hit – running restriction check…');
-          needsProxy = await _checkHeadersForRestrictions(widget.url);
-          _log('  → Restriction check done: needsProxy=$needsProxy');
-        }
-
-        if (needsProxy) {
-          _log('  → MODE: proxy');
-          await _loadThroughProxy(
-            widget.url,
-            useInitController: true,
-            forceRewriteResources: false,
-          );
-        } else {
-          _log('  → MODE: direct (${widget.url})');
-          _isUsingProxy = false;
-          await _initControllerWithUri(Uri.parse(widget.url));
-        }
-      } else {
-        _log('  → MODE: direct – auto-detect disabled or native platform');
-        _isUsingProxy = false;
-        await _initControllerWithUri(Uri.parse(widget.url));
-      }
-
-      _log('  → initialisation complete: isLoaded=true');
-      if (mounted) {
+        if (!mounted || loadToken != _loadToken) return;
         setState(() {
           isLoaded = true;
         });
         widget.onLoaded?.call();
-      }
-    } catch (e) {
-      _log('━━━ [SWebView] initialisation FAILED ━━━');
-      _log('  error: $e');
-      final errorMessage =
-          'Failed to load: ${e.toString().replaceAll('Exception: ', '')}';
-
-      if (e is _ProxyIncompatibleDocumentException) {
-        _log(
-          '  → proxy-incompatible document – firing onProxyIncompatibleDocument',
-        );
-        if (mounted) {
-          setState(() {
-            isLoaded = false;
-          });
-          if (widget.onProxyIncompatibleDocument != null) {
-            widget.onProxyIncompatibleDocument!.call();
-          } else {
-            // Fall back to the generic blocked/error callbacks.
-            if (kIsWeb) widget.onIframeBlocked?.call();
-            widget.onError?.call(errorMessage);
-          }
-        }
         return;
       }
 
-      // On web, likely an iframe restriction
-      if (kIsWeb && mounted) {
-        _log('  → firing onIframeBlocked');
-        widget.onIframeBlocked?.call();
-      }
-
-      if (mounted) {
-        setState(() {
-          isLoaded = false;
-        });
-        widget.onError?.call(errorMessage);
-      }
-    }
-  }
-
-  Future<void> _loadUrl(String url) async {
-    _log('━━━ [SWebView] _loadUrl ━━━');
-    _log('  url : $url');
-
-    if (webViewController == null || webViewController!.is_init == false) {
-      _log('  → Controller not init – delegating to initialisation()');
-      await initialisation();
-      return;
-    }
-
-    // In test mode, just update the loaded state without actual navigation
-    if (WebViewController.isTestMode) {
-      _log('  → Test mode – skipping network');
-      if (mounted) {
-        setState(() {
-          isLoaded = true;
-        });
-        widget.onLoaded?.call();
-      }
-      return;
-    }
-
-    try {
-      if (mounted) {
-        setState(() {
-          isLoaded = null;
-        });
-      }
-
       if (kIsWeb && _autoDetectFrameRestrictions) {
-        _proxyAdaptiveRetriedCurrentLoad = false;
-        // Check cache first
-        bool needsProxy;
-        final cacheKey = _cacheKeyFor(url);
-        final cached = _restrictionCache[cacheKey];
-        if (cached != null && _isEntryFresh(cached)) {
-          needsProxy = cached.needsProxy;
-          _log('  → Cache hit: needsProxy=$needsProxy');
-        } else {
-          _log('  → No cache hit – running restriction check…');
-          needsProxy = await _checkHeadersForRestrictions(url);
-          _log('  → Restriction check done: needsProxy=$needsProxy');
-        }
+        final plan = await _resolveLoadPlan(url);
+        if (!mounted || loadToken != _loadToken) return;
 
-        if (needsProxy) {
-          _log('  → MODE: proxy');
+        if (plan.needsProxy) {
           await _loadThroughProxy(
             url,
-            useInitController: false,
-            forceRewriteResources: false,
+            useInitController: useInitController,
+            loadToken: loadToken,
+            prefetched: plan.prefetched,
           );
         } else {
-          _log('  → MODE: direct ($url)');
           _isUsingProxy = false;
-          await webViewController!.go(uri: Uri.parse(url));
+          final targetUri = Uri.parse(url);
+          if (useInitController) {
+            await _initControllerWithUri(targetUri);
+          } else {
+            await webViewController!.go(uri: targetUri);
+          }
         }
       } else {
-        _log('  → MODE: direct – auto-detect disabled or native platform');
         _isUsingProxy = false;
-        await webViewController!.go(uri: Uri.parse(url));
+        final targetUri = Uri.parse(url);
+        if (useInitController) {
+          await _initControllerWithUri(targetUri);
+        } else {
+          await webViewController!.go(uri: targetUri);
+        }
       }
 
-      _log('  → _loadUrl complete: isLoaded=true');
-      if (mounted) {
-        setState(() {
-          isLoaded = true;
-        });
-        widget.onLoaded?.call();
-      }
+      if (!mounted || loadToken != _loadToken) return;
+      setState(() {
+        isLoaded = true;
+      });
+      widget.onLoaded?.call();
     } catch (e) {
-      _log('━━━ [SWebView] _loadUrl FAILED ━━━');
-      _log('  error: $e');
+      if (!mounted || loadToken != _loadToken) return;
       final errorMessage =
           'Failed to load: ${e.toString().replaceAll('Exception: ', '')}';
 
       if (e is _ProxyIncompatibleDocumentException) {
-        _log(
-          '  → proxy-incompatible document – firing onProxyIncompatibleDocument',
-        );
-        if (mounted) {
-          setState(() {
-            isLoaded = false;
-          });
-          if (widget.onProxyIncompatibleDocument != null) {
-            widget.onProxyIncompatibleDocument!.call();
-          } else {
-            // Fall back to the generic blocked/error callbacks.
-            if (kIsWeb) widget.onIframeBlocked?.call();
-            widget.onError?.call(errorMessage);
-          }
+        setState(() {
+          isLoaded = false;
+        });
+        if (widget.onProxyIncompatibleDocument != null) {
+          widget.onProxyIncompatibleDocument!.call();
+        } else {
+          if (kIsWeb) widget.onIframeBlocked?.call();
+          widget.onError?.call(errorMessage);
         }
         return;
       }
 
-      // On web, likely an iframe restriction
-      if (kIsWeb && mounted) {
-        _log('  → firing onIframeBlocked');
+      if (kIsWeb) {
         widget.onIframeBlocked?.call();
       }
 
-      if (mounted) {
-        setState(() {
-          isLoaded = false;
-        });
-        widget.onError?.call(errorMessage);
-      }
+      setState(() {
+        isLoaded = false;
+      });
+      widget.onError?.call(errorMessage);
     }
   }
 
@@ -1427,11 +1106,11 @@ class _SWebViewState extends State<SWebView> {
       }
       webViewController = widget.controller;
       _ownsController = widget.controller == null;
-      unawaited(initialisation());
+      unawaited(_load(widget.url, forceInit: true));
       return;
     }
     if (oldWidget.url != widget.url) {
-      _loadUrl(widget.url);
+      unawaited(_load(widget.url, forceInit: false));
     }
   }
 
@@ -1472,7 +1151,7 @@ class _SWebViewState extends State<SWebView> {
         key: ValueKey("sWebview - ${widget.url}"),
         effects: [
           FadeEffect(
-            duration: Duration(seconds: 2, milliseconds: 500),
+            duration: Duration(milliseconds: 250),
             curve: Curves.fastEaseInToSlowEaseOut,
           ),
         ],
@@ -1497,8 +1176,12 @@ class _SWebViewState extends State<SWebView> {
   }
 
   Widget _buildToolbar() {
+    final hasProxy = _corsProxyUrls.isNotEmpty;
+    final isKnownRestricted = _isKnownRestrictedHost(widget.url);
+
     return SWebView.tapTarget(
       child: Container(
+        width: double.infinity,
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
           border: Border(
@@ -1509,9 +1192,13 @@ class _SWebViewState extends State<SWebView> {
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (_isUsingProxy)
+            if (_isUsingProxy && !isKnownRestricted)
               Tooltip(
                 message:
                     'Remove this URL from the proxy cache and reload directly',
@@ -1521,14 +1208,9 @@ class _SWebViewState extends State<SWebView> {
                       widget.url,
                       showDebugLogs: widget.showDebugLogs,
                     );
-                    // Reload without proxy
-                    if (mounted) {
-                      setState(() {
-                        isLoaded = null;
-                        _isUsingProxy = false;
-                      });
-                    }
-                    await _loadUrl(widget.url);
+                    if (!mounted) return;
+                    _isUsingProxy = false;
+                    await _load(widget.url, forceInit: false);
                   },
                   icon: const Icon(Icons.delete_outline, size: 18),
                   label: const Text('Clear URL from Proxy'),
@@ -1549,9 +1231,7 @@ class _SWebViewState extends State<SWebView> {
                   ),
                 ),
               ),
-            if (_isUsingProxy) const SizedBox(width: 12),
-            if (!_isUsingProxy) const Spacer(),
-            if (!_isUsingProxy)
+            if (!_isUsingProxy && hasProxy)
               Tooltip(
                 message: 'Try loading this page through a CORS proxy',
                 child: FilledButton.icon(
@@ -1560,14 +1240,8 @@ class _SWebViewState extends State<SWebView> {
                       widget.url,
                       showDebugLogs: widget.showDebugLogs,
                     );
-                    // Reload with proxy
-                    if (mounted) {
-                      setState(() {
-                        isLoaded = null;
-                        _isUsingProxy = true;
-                      });
-                    }
-                    await _loadUrl(widget.url);
+                    if (!mounted) return;
+                    await _load(widget.url, forceInit: false);
                   },
                   icon: const Icon(Icons.vpn_lock, size: 18),
                   label: const Text('Retry with Proxy'),
@@ -1582,7 +1256,6 @@ class _SWebViewState extends State<SWebView> {
                   ),
                 ),
               ),
-            if (!_isUsingProxy) const SizedBox(width: 12),
             Tooltip(
               message: 'Open this page in a new browser tab',
               child: OutlinedButton.icon(

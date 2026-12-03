@@ -1,3 +1,20 @@
+## 9.0.0
+
+### Breaking & Behaviour Changes (`s_webview`)
+
+- **Removed dead public CORS proxies**: `SWebViewConfig.corsProxyUrls` now defaults to `const []` (no built-in proxy), and `corsproxy.io` key helpers / `isJsonEnvelopeProxyBase` were removed. Configure `corsProxyUrls` with your own proxy (see `lib/s_webview/proxy_worker/`) when embedding sites that forbid framing.
+- **`srcdoc` loading & document-only proxying**: Proxied pages on web now load via `iframe.srcdoc` with a restricted `sandbox` (omitting `allow-same-origin`) instead of base64 `data:` URLs, and sub-resources resolve directly via `<base href>` without rewriting resource URLs through the proxy.
+- **Compatibility script & detection fixes**: Fixed the syntax error in `injectProxyCompatibilityScript`, removed `history.replaceState` from incompatible-page detection, matched `knownRestrictedDomains` by exact/subdomain host, parsed CSP `frame-ancestors` directly, decoded proxy responses as UTF-8 by default, merged probe + fetch into a single request, and added `X-Final-Url` / `Cross-Origin-Resource-Policy` support to `proxy_worker/worker.js`.
+- **Reliability & Phase 2/3 enhancements**: Added stale-load token guards, abortable parallel proxy racing (8 s default timeout), iframe `load` progress/finished events on web, `Wrap` toolbar layout to prevent narrow-width overflow, `postMessage` link interception for proxied pages, and optional `useWorkerRenderedMode` (`HTMLRewriter`).
+
+### Enhancements & Fixes (`s_modoverlay`, `STweenAnimationBuilder`, `SDropdown`, `BubbleLabel`, Web)
+
+- **Synchronized `s_modoverlay` barrier, blur & content animations**: Replaced `TweenAnimationBuilder` / `addPostFrameCallback` entry delays in `PopOverlay` (`_DismissBarrier`, `_FramedPopupEntryTransition`) and `Modal` (`_InterleavedModalBarrier`, `DialogModal`) with `STweenAnimationBuilder` so barrier color, optional `BackdropFilter` blur, and popup/dialog content all start on VSync frame 0 and animate in lockstep (`320 ms` `Curves.easeOutCubic` in / `280 ms` `Curves.easeOut` out for pops and dialogs; `200 ms` `easeOutCubic` in / `fastEaseInToSlowEaseOut` out for sheets), with stable widget trees so toggling tap ownership never aborts an active fade.
+- **VSync-locked `STweenAnimationBuilder` & `TweenAnimationBuilder` migration**: Upgraded `STweenAnimationBuilder` to drive frames via `SchedulerBinding.scheduleFrameCallback` (native display refresh rate including 120 Hz, no `TickerProvider` assertions), respect `TickerMode.valuesOf(context).enabled` for auto-pause/resume, support smooth `end`-only retargeting, and skip idle frames when `begin == end`. Replaced all remaining `TweenAnimationBuilder` usages in `s_packages` with `STweenAnimationBuilder`.
+- **`SDropdown` alignment & header UX**: Expanded dropdown items now default to `Alignment.centerLeft` (`itemAlignment`, with `TextAlign.left` resolved automatically even under centered `DefaultTextStyle` ancestors). The header trailing area now always keeps the animated dropdown chevron visible alongside the compact clear (`×`) button when a selection is active so the widget remains unmistakably a dropdown.
+- **`BubbleLabel` animation polish**: Smoother default show/dismiss animation: the bubble now fades, scales (from 0.9, anchored at its tip) and rises into place, and the dismiss animation mirrors it, with all effects running together instead of a delayed fade. Default `showCurve` is now `Curves.easeOutCubic` and `dismissCurve` is `Curves.easeInCubic`, with matching `animationDuration` on the background overlay fade.
+- **Web `skwasm` renderer advisor & example app updates**: Added `SPackagesWebRenderer` (`adviseSkwasm`, `isSkwasm`, `isCanvasKit`) to recommend `--wasm` on CanvasKit debug web builds, plus new example screens (`s_material_ui_bridge`, `s_switcher`, `s_sync_scroll_controller`) and expanded regression tests across subpackages.
+
 ## 8.0.9
 
 ### Fixes & Enhancements (`s_modoverlay`)

@@ -114,7 +114,8 @@ class TitleBarWebViewState extends InheritedWidget {
   bool updateShouldNotify(TitleBarWebViewState oldWidget) {
     return isLoading != oldWidget.isLoading ||
         canGoBack != oldWidget.canGoBack ||
-        canGoForward != oldWidget.canGoForward;
+        canGoForward != oldWidget.canGoForward ||
+        url != oldWidget.url;
   }
 }
 
@@ -154,6 +155,7 @@ class _TitleBarAppState extends State<_TitleBarApp>
   void initState() {
     super.initState();
     _channel.setMessageHandler((call) async {
+      if (!mounted) return;
       final args = call.arguments as Map;
       final webViewId = args['webViewId'] as int;
       if (webViewId != widget.webViewId) {
@@ -183,6 +185,12 @@ class _TitleBarAppState extends State<_TitleBarApp>
           break;
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _channel.setMessageHandler(null);
+    super.dispose();
   }
 
   @override

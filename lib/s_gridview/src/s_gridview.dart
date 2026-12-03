@@ -116,16 +116,45 @@ class _SGridViewState extends State<SGridView> {
   /// Flag to prevent concurrent tap processing.
   bool _isProcessingTap = false;
 
+  /// Cached chunked rows/columns derived from [widget.children] and
+  /// [widget.crossAxisItemCount].
+  List<List<Widget>> _chunkedRows = const <List<Widget>>[];
+
+  void _rebuildChunks() {
+    _chunkedRows = widget.children.isNotEmpty
+        ? widget.children.splitInChunks(widget.crossAxisItemCount)
+        : const <List<Widget>>[];
+  }
+
+  int _groupIndexForChild(int childIndex) {
+    if (_chunkedRows.isEmpty) return 0;
+    final clampedIndex = childIndex.clamp(0, widget.children.length - 1);
+    return (clampedIndex ~/ widget.crossAxisItemCount).clamp(
+      0,
+      _chunkedRows.length - 1,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _scrollController = widget.controller ?? IndexedScrollController();
     _ownsController = widget.controller == null;
     _scrollController.controller.addListener(updateScrollIndicators);
+    _rebuildChunks();
+
+    if (widget.autoScrollToIndex != null) {
+      _lastAutoScrollIndex = widget.autoScrollToIndex;
+      _currentGroupIndex = _groupIndexForChild(widget.autoScrollToIndex!);
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (!mounted) return;
+      if (widget.autoScrollToIndex != null) {
+        _performAutoScroll();
+      } else {
         updateScrollIndicators();
+        _updateCurrentGroupFromOffset(_chunkedRows.length);
       }
     });
   }
@@ -134,11 +163,17 @@ class _SGridViewState extends State<SGridView> {
   void didUpdateWidget(SGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
 
+    if (!identical(oldWidget.children, widget.children) ||
+        oldWidget.children.length != widget.children.length ||
+        oldWidget.crossAxisItemCount != widget.crossAxisItemCount) {
+      _rebuildChunks();
+    }
+
     if (widget.controller != oldWidget.controller) {
       _scrollController.controller.removeListener(updateScrollIndicators);
 
       if (_ownsController) {
-        _scrollController.controller.dispose();
+        _scrollController.dispose();
       }
 
       _scrollController = widget.controller ?? IndexedScrollController();
@@ -148,6 +183,7 @@ class _SGridViewState extends State<SGridView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           updateScrollIndicators();
+          _updateCurrentGroupFromOffset(_chunkedRows.length);
         }
       });
     } else if (oldWidget.children.length != widget.children.length ||
@@ -157,6 +193,7 @@ class _SGridViewState extends State<SGridView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           updateScrollIndicators();
+          _updateCurrentGroupFromOffset(_chunkedRows.length);
         }
       });
     }
@@ -164,15 +201,18 @@ class _SGridViewState extends State<SGridView> {
     if (widget.autoScrollToIndex != null &&
         widget.autoScrollToIndex != _lastAutoScrollIndex) {
       _lastAutoScrollIndex = widget.autoScrollToIndex;
+      _currentGroupIndex = _groupIndexForChild(widget.autoScrollToIndex!);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _performAutoScroll();
         }
       });
     } else if (oldWidget.autoScrollToIndex != widget.autoScrollToIndex) {
+      _lastAutoScrollIndex = widget.autoScrollToIndex;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           updateScrollIndicators();
+          _updateCurrentGroupFromOffset(_chunkedRows.length);
         }
       });
     }
@@ -182,7 +222,7 @@ class _SGridViewState extends State<SGridView> {
   void dispose() {
     _scrollController.controller.removeListener(updateScrollIndicators);
     if (_ownsController) {
-      _scrollController.controller.dispose();
+      _scrollController.dispose();
     }
     super.dispose();
   }
@@ -300,7 +340,10 @@ class _SGridViewState extends State<SGridView> {
   /// Uses directional bias for more accurate tracking during manual scrolls.
   void _updateCurrentGroupFromOffset(int groupCount, {bool? biasForward}) {
     if (!_scrollController.controller.hasClients || groupCount <= 1) {
-      _currentGroupIndex = _currentGroupIndex.clamp(0, groupCount - 1);
+      // groupCount can be 0 for an empty grid; clamp(0, -1) would throw.
+      _currentGroupIndex = groupCount <= 1
+          ? 0
+          : _currentGroupIndex.clamp(0, groupCount - 1);
       return;
     }
 
@@ -342,27 +385,8 @@ class _SGridViewState extends State<SGridView> {
       return widget.emptyStateWidget!;
     }
 
-    final gridView = widget.children.isNotEmpty
-        ? widget.children.splitInChunks(widget.crossAxisItemCount)
-        : <List<Widget>>[];
-
-    int? targetRowIndex;
-    if (widget.autoScrollToIndex != null && gridView.isNotEmpty) {
-      final clampedIndex = widget.autoScrollToIndex!.clamp(
-        0,
-        widget.children.length - 1,
-      );
-      final derivedRow = clampedIndex ~/ widget.crossAxisItemCount;
-      targetRowIndex = derivedRow.clamp(0, gridView.length - 1);
-      _currentGroupIndex = targetRowIndex;
-    }
-
+    final gridView = _chunkedRows;
     final groupCount = gridView.length;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _updateCurrentGroupFromOffset(groupCount);
-      }
-    });
 
     return Stack(
       clipBehavior: Clip.none,
@@ -396,9 +420,6 @@ class _SGridViewState extends State<SGridView> {
               if (!mounted) return;
               updateScrollIndicators();
               _currentGroupIndex = index;
-              if (index != targetRowIndex) {
-                targetRowIndex = index;
-              }
             },
             scrollDirection: widget.mainAxisDirection,
             physics: const AlwaysScrollableScrollPhysics(),

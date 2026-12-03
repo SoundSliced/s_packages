@@ -301,9 +301,36 @@ class WeekCalendar extends StatefulWidget {
 
 /// State class for calendar widget handling layout and interactions
 class _WeekCalendarState extends State<WeekCalendar> {
+  static final DateFormat _weekdayFormat = DateFormat('E');
+  static final DateFormat _headerWeekdayFormat = DateFormat('E  ');
+  static final DateFormat _minimalSameMonthFormat = DateFormat('d MMM y');
+  static final DateFormat _minimalOtherMonthFormat = DateFormat(' MMM y');
+  static final DateFormat _standardSameMonthFormat = DateFormat('dd MMMM y');
+  static final DateFormat _standardOtherMonthFormat = DateFormat(' MMMM y');
+
   late PageController _pageController;
   late List<List<DateTime>> _weeks;
   late DateTime _headerDate;
+  Set<(int, int, int)> _normalizedEventDates = const <(int, int, int)>{};
+
+  void _rebuildEventDates() {
+    final dates = widget.eventIndicatorDates;
+    if (dates == null || dates.isEmpty) {
+      _normalizedEventDates = const <(int, int, int)>{};
+      return;
+    }
+    _normalizedEventDates = {for (final d in dates) (d.year, d.month, d.day)};
+  }
+
+  DateTime _headerDisplayDate() {
+    final lastDayOfMonth = _calendarDate(
+      _headerDate.year,
+      _headerDate.month + 1,
+      0,
+    ).day;
+    final clampedDay = widget.selectedDate.day.clamp(1, lastDayOfMonth);
+    return _calendarDate(_headerDate.year, _headerDate.month, clampedDay);
+  }
 
   DateTime _calendarDate(int year, int month, [int day = 1]) => widget.isUtc
       ? DateTime.utc(year, month, day)
@@ -378,7 +405,12 @@ class _WeekCalendarState extends State<WeekCalendar> {
   @override
   void initState() {
     super.initState();
-    _headerDate = widget.initialDate;
+    _headerDate = _calendarDate(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    );
+    _rebuildEventDates();
     _weeks = _generateWeeks(_headerDate);
     _pageController = PageController(
       initialPage: _findWeekIndex(_weeks, widget.selectedDate),
@@ -389,31 +421,51 @@ class _WeekCalendarState extends State<WeekCalendar> {
   @override
   void didUpdateWidget(WeekCalendar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.startingDay != widget.startingDay ||
-        oldWidget.selectedDate != widget.selectedDate) {
-      // Check if selectedDate is in a different month/year than current headerDate
-      final selectedMonth = DateTime(
+
+    if (!identical(oldWidget.eventIndicatorDates, widget.eventIndicatorDates)) {
+      _rebuildEventDates();
+    }
+
+    final bool isUtcChanged = oldWidget.isUtc != widget.isUtc;
+    final bool startingDayChanged = oldWidget.startingDay != widget.startingDay;
+    final bool selectedDateChanged =
+        oldWidget.selectedDate != widget.selectedDate;
+    final bool initialDateChanged = oldWidget.initialDate != widget.initialDate;
+
+    if (isUtcChanged) {
+      _headerDate = _calendarDate(
+        _headerDate.year,
+        _headerDate.month,
+        _headerDate.day,
+      );
+    }
+
+    if (selectedDateChanged) {
+      final selectedMonth = _calendarDate(
         widget.selectedDate.year,
         widget.selectedDate.month,
       );
-      final currentMonth = DateTime(_headerDate.year, _headerDate.month);
-
+      final currentMonth = _calendarDate(_headerDate.year, _headerDate.month);
       if (selectedMonth != currentMonth) {
-        // Update headerDate to match selectedDate's month
-        setState(() {
-          _headerDate = widget.isUtc
-              ? DateTime.utc(
-                  widget.selectedDate.year,
-                  widget.selectedDate.month,
-                )
-              : DateTime(widget.selectedDate.year, widget.selectedDate.month);
-          _weeks = _generateWeeks(_headerDate);
-        });
-      } else {
-        _weeks = _generateWeeks(_headerDate);
+        _headerDate = selectedMonth;
       }
+    } else if (initialDateChanged) {
+      _headerDate = _calendarDate(
+        widget.initialDate.year,
+        widget.initialDate.month,
+        widget.initialDate.day,
+      );
+    }
 
-      final newPage = _findWeekIndex(_weeks, widget.selectedDate);
+    if (isUtcChanged ||
+        startingDayChanged ||
+        selectedDateChanged ||
+        initialDateChanged) {
+      _weeks = _generateWeeks(_headerDate);
+      final targetDate = selectedDateChanged
+          ? widget.selectedDate
+          : (initialDateChanged ? widget.initialDate : widget.selectedDate);
+      final newPage = _findWeekIndex(_weeks, targetDate);
       if (_pageController.hasClients) {
         _pageController.jumpToPage(newPage);
       }
@@ -584,8 +636,8 @@ class _WeekCalendarState extends State<WeekCalendar> {
 
   /// Returns true if the day has an event indicator
   bool _hasEvent(DateTime day) {
-    if (widget.eventIndicatorDates == null) return false;
-    return widget.eventIndicatorDates!.any((d) => _isSameDay(d, day));
+    if (_normalizedEventDates.isEmpty) return false;
+    return _normalizedEventDates.contains((day.year, day.month, day.day));
   }
 
   /// Handles date selection logic and month transitions
@@ -654,8 +706,10 @@ class _WeekCalendarState extends State<WeekCalendar> {
   void _handleDaySelection(DateTime day) {
     if (_isDayDisabled(day)) return;
     widget.onDateSelected(day);
-    final selectedMonth = DateTime(day.year, day.month);
-    if (selectedMonth != DateTime(_headerDate.year, _headerDate.month)) {
+    final selectedMonth = _calendarDate(day.year, day.month);
+    final previousMonth = _calendarDate(_headerDate.year, _headerDate.month);
+    if (selectedMonth != previousMonth) {
+      final isPreviousMonth = selectedMonth.isBefore(previousMonth);
       setState(() {
         _headerDate = selectedMonth;
         _weeks = _generateWeeks(_headerDate);
@@ -671,7 +725,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
           _pageController.jumpToPage(newPage);
         }
       });
-      if (day.isBefore(_headerDate)) {
+      if (isPreviousMonth) {
         widget.onPreviousMonth?.call();
       } else {
         widget.onNextMonth?.call();
@@ -722,7 +776,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                       ),
                       onTap: (pos) {
                         setState(() {
-                          _headerDate = DateTime(
+                          _headerDate = _calendarDate(
                             _headerDate.year,
                             _headerDate.month - 1,
                           );
@@ -762,48 +816,57 @@ class _WeekCalendarState extends State<WeekCalendar> {
                             },
                             child: Padding(
                               padding: const Pad(horizontal: 8.0),
-                              child: Text.rich(
-                                TextSpan(
-                                  children: [
-                                    if (!isMinimal)
-                                      TextSpan(
-                                        text: DateFormat('E  ').format(
-                                          _headerDate.copyWith(
-                                            day: widget.selectedDate.day,
-                                          ),
-                                        ),
-                                        style: widget
-                                            .calendarStyle
-                                            .monthHeaderStyle
-                                            .copyWith(
-                                              color:
-                                                  colorScheme.onSurfaceVariant,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.normal,
-                                            ),
-                                      ),
+                              child: Builder(
+                                builder: (_) {
+                                  final headerDisplayDate =
+                                      _headerDisplayDate();
+                                  final isSameMonthAndYear =
+                                      _headerDate.month ==
+                                          widget.selectedDate.month &&
+                                      _headerDate.year ==
+                                          widget.selectedDate.year;
+                                  final monthFormat = isMinimal
+                                      ? (isSameMonthAndYear
+                                            ? _minimalSameMonthFormat
+                                            : _minimalOtherMonthFormat)
+                                      : (isSameMonthAndYear
+                                            ? _standardSameMonthFormat
+                                            : _standardOtherMonthFormat);
+                                  return Text.rich(
                                     TextSpan(
-                                      text:
-                                          DateFormat(
-                                            isMinimal
-                                                ? '${_headerDate.month == widget.selectedDate.month && _headerDate.year == widget.selectedDate.year ? 'd' : ''} MMM y'
-                                                : '${_headerDate.month == widget.selectedDate.month && _headerDate.year == widget.selectedDate.year ? 'dd' : ''} MMMM y',
-                                          ).format(
-                                            _headerDate.copyWith(
-                                              day: widget.selectedDate.day,
+                                      children: [
+                                        if (!isMinimal)
+                                          TextSpan(
+                                            text: _headerWeekdayFormat.format(
+                                              headerDisplayDate,
                                             ),
+                                            style: widget
+                                                .calendarStyle
+                                                .monthHeaderStyle
+                                                .copyWith(
+                                                  color: colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.normal,
+                                                ),
                                           ),
-                                      style: widget
-                                          .calendarStyle
-                                          .monthHeaderStyle
-                                          .copyWith(
-                                            color: headerTextColor,
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w600,
+                                        TextSpan(
+                                          text: monthFormat.format(
+                                            headerDisplayDate,
                                           ),
+                                          style: widget
+                                              .calendarStyle
+                                              .monthHeaderStyle
+                                              .copyWith(
+                                                color: headerTextColor,
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -1109,7 +1172,7 @@ class _WeekCalendarState extends State<WeekCalendar> {
                                               if (widget.calendarType !=
                                                   WeekCalendarType.minimal)
                                                 Text(
-                                                  DateFormat('E')
+                                                  _weekdayFormat
                                                       .format(day)
                                                       .substring(0, 2),
                                                   style: widget

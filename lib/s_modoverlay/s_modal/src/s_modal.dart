@@ -5008,7 +5008,7 @@ class Modal {
     // where callbacks show new snackbars and the cleanup later clears them.
     // debugPrint(
     //     'Modal.dismissDialog: start (activeId=${_activeModalController.state?.uniqueId}, dialogId=${_dialogController.state?.uniqueId})');
-    await Future.delayed(0.2.sec, () {
+    await Future.delayed(0.3.sec, () {
       // VALIDATE: Check if the dialog ID still matches what we intended to dismiss
       final currentDialogId = _dialogController.state?.uniqueId;
       if (currentDialogId != null && currentDialogId != targetDialogId) {
@@ -5769,7 +5769,7 @@ class Modal {
           isExiting: true,
         );
 
-        await Future.delayed(0.2.sec, () {
+        await Future.delayed(0.3.sec, () {
           _dispatchModalLifecycleEvent(
             _buildModalLifecycleEvent(
               activeCustom,
@@ -5989,7 +5989,13 @@ class _InterleavedModalBarrier extends StatelessWidget {
   final bool isTapOwner;
   final bool isDismissing;
   final bool shouldCaptureTaps;
+  final bool shouldBlurBackground;
+  final double blurAmount;
   final double bounceScaleFactor;
+  final Duration entryDuration;
+  final Duration exitDuration;
+  final Curve entryCurve;
+  final Curve exitCurve;
   final VoidCallback? onDismissTap;
 
   const _InterleavedModalBarrier({
@@ -5998,49 +6004,80 @@ class _InterleavedModalBarrier extends StatelessWidget {
     required this.isTapOwner,
     required this.isDismissing,
     required this.shouldCaptureTaps,
+    this.shouldBlurBackground = false,
+    this.blurAmount = 0.0,
     this.bounceScaleFactor = 1.0,
+    this.entryDuration = const Duration(milliseconds: 320),
+    this.exitDuration = const Duration(milliseconds: 280),
+    this.entryCurve = Curves.easeOutCubic,
+    this.exitCurve = Curves.easeOut,
     this.onDismissTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final hasVisibleBarrier = barrierColor.a > 0;
-    if (!shouldCaptureTaps && !hasVisibleBarrier) {
+    final hasBlur = shouldBlurBackground && blurAmount > 0;
+    if (!shouldCaptureTaps && !hasVisibleBarrier && !hasBlur) {
       return const SizedBox.shrink();
     }
 
-    final double targetOpacity =
-        (isVisualOwner && !isDismissing && hasVisibleBarrier) ? 1.0 : 0.0;
+    final double targetProgress =
+        (isVisualOwner && !isDismissing && (hasVisibleBarrier || hasBlur))
+        ? 1.0
+        : 0.0;
     final bool canInterceptTaps =
         shouldCaptureTaps && isTapOwner && !isDismissing;
 
-    final barrierChild = TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: targetOpacity),
-      duration: Duration(milliseconds: isDismissing ? 200 : 240),
-      curve: Curves.fastEaseInToSlowEaseOut,
-      builder: (context, opacity, child) {
-        if (opacity <= 0.001) {
-          return const SizedBox.expand();
-        }
-        return Opacity(opacity: opacity, child: child);
-      },
-      child: _buildModalBarrierSurface(barrierColor, barrierColor.a),
-    );
-
-    if (!canInterceptTaps) {
-      return Positioned.fill(
-        child: IgnorePointer(ignoring: true, child: barrierChild),
-      );
-    }
-
+    // Keep a stable widget tree (IgnorePointer -> SInkButton ->
+    // STweenAnimationBuilder) so toggling canInterceptTaps never destroys the
+    // STweenAnimationBuilder state mid-fade. Explicit begin: 0.0 ensures the
+    // initial mount fades in smoothly in VSync lockstep with the modal content.
     return Positioned.fill(
-      child: SInkButton(
-        hitTestBehavior: HitTestBehavior.opaque,
-        scaleFactor: bounceScaleFactor,
-        color: barrierColor.darken(0.2),
-        onTap: (pos) => onDismissTap?.call(),
-        onLongPressEnd: (details) => onDismissTap?.call(),
-        child: barrierChild,
+      child: IgnorePointer(
+        ignoring: !canInterceptTaps,
+        child: SInkButton(
+          hitTestBehavior: HitTestBehavior.opaque,
+          scaleFactor: bounceScaleFactor,
+          color: barrierColor.darken(0.2),
+          onTap: canInterceptTaps ? (pos) => onDismissTap?.call() : null,
+          onLongPressEnd: canInterceptTaps
+              ? (details) => onDismissTap?.call()
+              : null,
+          child: STweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: targetProgress),
+            duration: isDismissing ? exitDuration : entryDuration,
+            curve: isDismissing ? exitCurve : entryCurve,
+            builder: (context, progress, child) {
+              if (progress <= 0.001) {
+                return const SizedBox.expand();
+              }
+
+              final Widget colorLayer = hasVisibleBarrier
+                  ? Opacity(opacity: progress, child: child)
+                  : const SizedBox.expand();
+
+              if (!hasBlur) {
+                return colorLayer;
+              }
+
+              final double sigma = blurAmount * progress;
+              return RepaintBoundary(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: const SizedBox.expand(),
+                    ),
+                    colorLayer,
+                  ],
+                ),
+              );
+            },
+            child: _buildModalBarrierSurface(barrierColor, barrierColor.a),
+          ),
+        ),
       ),
     );
   }
@@ -6102,6 +6139,12 @@ class _InterleavedDialogLayer extends StatelessWidget {
               isTapOwner: isTapOwner,
               isDismissing: isDismissingLocal,
               shouldCaptureTaps: shouldCaptureTaps,
+              shouldBlurBackground: content.shouldBlurBackground,
+              blurAmount: content.blurAmount,
+              entryDuration: const Duration(milliseconds: 320),
+              exitDuration: const Duration(milliseconds: 280),
+              entryCurve: Curves.easeOutCubic,
+              exitCurve: Curves.easeOut,
               onDismissTap: () {
                 if (Modal.isDismissing) return;
                 if (content.isDismissable) {
@@ -6172,6 +6215,12 @@ class _InterleavedCustomLayer extends StatelessWidget {
               isTapOwner: isTapOwner,
               isDismissing: isCustomDismissing,
               shouldCaptureTaps: shouldCaptureTaps,
+              shouldBlurBackground: content.shouldBlurBackground,
+              blurAmount: content.blurAmount,
+              entryDuration: const Duration(milliseconds: 320),
+              exitDuration: const Duration(milliseconds: 280),
+              entryCurve: Curves.easeOutCubic,
+              exitCurve: Curves.easeOut,
               onDismissTap: () {
                 if (Modal.isDismissing || _isCustomBarrierTapSuppressed()) {
                   return;
@@ -6261,7 +6310,13 @@ class _InterleavedSheetLayer extends StatelessWidget {
               isTapOwner: isTapOwner,
               isDismissing: isDismissingLocal,
               shouldCaptureTaps: shouldCaptureTaps,
+              shouldBlurBackground: content.shouldBlurBackground,
+              blurAmount: content.blurAmount,
               bounceScaleFactor: _modalOverlayShouldBounceOnTap ? 0.985 : 1.0,
+              entryDuration: const Duration(milliseconds: 200),
+              exitDuration: const Duration(milliseconds: 200),
+              entryCurve: Curves.easeOutCubic,
+              exitCurve: Curves.fastEaseInToSlowEaseOut,
               onDismissTap: () {
                 if (Modal.isDismissing) return;
                 if (isTopSheet && content.isDismissable) {
@@ -6986,13 +7041,22 @@ class _ActivatorWidgetState extends State<_ActivatorWidget> {
                                           _blurAmountNotifier,
                                         ],
                                         builder: () {
-                                          // Calculate blur directly from notifiers
+                                          // In interleaved mode, each modal's
+                                          // _InterleavedModalBarrier renders
+                                          // its own synchronized BackdropFilter
+                                          // blur (so lower pops/modals behind
+                                          // it are blurred in lockstep with its
+                                          // barrier color). Only apply the
+                                          // legacy app-level ImageFiltered blur
+                                          // when interleaving is disabled.
                                           final blurAmount =
-                                              _blurAnimationStateNotifier
-                                                  .state *
-                                              _backgroundLayerAnimationNotifier
-                                                  .state *
-                                              _blurAmountNotifier.state;
+                                              OverlayInterleaveManager.enabled
+                                              ? 0.0
+                                              : (_blurAnimationStateNotifier
+                                                        .state *
+                                                    _backgroundLayerAnimationNotifier
+                                                        .state *
+                                                    _blurAmountNotifier.state);
 
                                           // Animate borderRadius using the background animation value
                                           // When sheet is active: lerp from zero to target radius

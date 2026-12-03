@@ -34,8 +34,13 @@ class WebviewImpl extends Webview {
   Future<void> get onClose => _closeCompleter.future;
 
   void onClosed() {
-    _closed = true;
-    _closeCompleter.complete();
+    if (!_closed) {
+      _closed = true;
+      _isNaivgating.dispose();
+    }
+    if (!_closeCompleter.isCompleted) {
+      _closeCompleter.complete();
+    }
   }
 
   void onJavaScriptMessage(String name, dynamic body) {
@@ -59,7 +64,9 @@ class WebviewImpl extends Webview {
   }
 
   void onNavigationStarted() {
-    _isNaivgating.value = true;
+    if (!_closed) {
+      _isNaivgating.value = true;
+    }
   }
 
   void notifyUrlChanged(String url) {
@@ -75,7 +82,9 @@ class WebviewImpl extends Webview {
   }
 
   void onNavigationCompleted() {
-    _isNaivgating.value = false;
+    if (!_closed) {
+      _isNaivgating.value = false;
+    }
   }
 
   @override
@@ -104,6 +113,7 @@ class WebviewImpl extends Webview {
 
   @override
   void unregisterJavaScriptMessageHandler(String name) {
+    _javaScriptMessageHandlers.remove(name);
     if (!Platform.isMacOS) {
       return;
     }

@@ -85,7 +85,7 @@ class LoggingInterceptor extends ClientInterceptor {
         request.headers.forEach((key, value) {
           // Mask authorization headers for security
           final displayValue = key.toLowerCase() == 'authorization'
-              ? '${value.substring(0, 10)}...'
+              ? '${value.substring(0, value.length < 10 ? value.length : 10)}...'
               : value;
           buffer.writeln('│   $key: $displayValue');
         });

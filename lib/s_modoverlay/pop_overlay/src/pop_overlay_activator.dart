@@ -260,39 +260,22 @@ class _AnimatedVisibilityWrapperState
       offstage: _shouldBeOffstage,
       child: Stack(
         children: [
-          // Background blur effect only if specified and overlay is visible
-          if (widget.popContent.shouldBlurBackground && !widget.isInvisible)
+          // Individual dismiss barrier + optional synchronized background blur,
+          // kept mounted in this layer's Stack so entry, exit, hand-off, and
+          // hand-in all move in VSync lockstep with the popup content.
+          if (hasBarrier)
             OnBuilder(
               listenTo: widget.popContent.animationController,
               builder: () {
-                final isExiting = widget.popContent.animationController.state;
-                return IgnorePointer(
-                  ignoring: true,
-                  child: AnimatedOpacity(
-                    opacity: (isVisualBarrierOwner && !isExiting) ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.fastEaseInToSlowEaseOut,
-                    child: _BlurBackground(
-                      popContent: widget.popContent,
-                      isExiting: isExiting || !isVisualBarrierOwner,
-                    ),
-                  ),
-                );
-              },
-            ),
-
-          // Individual dismiss barrier kept mounted in this layer's Stack so
-          // hand-off (fade out) and hand-in (fade in) cross-fade smoothly.
-          if (!widget.isInvisible && hasBarrier)
-            OnBuilder(
-              listenTo: widget.popContent.animationController,
-              builder: () {
-                final isExiting = widget.popContent.animationController.state;
+                final isExiting =
+                    widget.popContent.animationController.state ||
+                    widget.isInvisible;
                 return _DismissBarrier(
                   popContent: widget.popContent,
                   isExiting: isExiting,
-                  isTapOwner: isTapBarrierOwner,
-                  renderVisualBarrier: isVisualBarrierOwner,
+                  isTapOwner: isTapBarrierOwner && !widget.isInvisible,
+                  renderVisualBarrier:
+                      isVisualBarrierOwner && !widget.isInvisible,
                 );
               },
             ),
@@ -305,43 +288,11 @@ class _AnimatedVisibilityWrapperState
   }
 }
 
-/// Optimized blur background component with animated blur radius
-class _BlurBackground extends StatelessWidget {
-  final PopOverlayContent popContent;
-  final bool isExiting;
-
-  const _BlurBackground({required this.popContent, required this.isExiting});
-
-  @override
-  // Animate blur intensity during entry/exit.
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: STweenAnimationBuilder<double>(
-        key: ValueKey("BlurEffect-${popContent.id}-$isExiting"),
-        tween: Tween<double>(
-          begin: isExiting ? 5.0 : 0.0,
-          end: isExiting ? 0.0 : 5.0,
-        ),
-        duration: const Duration(milliseconds: 600),
-        curve: Curves.easeInOut,
-        builder: (context, blurRadius, child) {
-          // Build the backdrop filter with the animated radius.
-          return SizedBox.expand(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                sigmaX: blurRadius,
-                sigmaY: blurRadius,
-              ),
-              child: Container(color: Colors.black.withValues(alpha: 0.1)),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Optimized dismiss barrier component with smooth cross-fade hand-off / hand-in.
+/// Synchronized dismiss barrier + optional background blur component.
+///
+/// Drives both the barrier color opacity and optional BackdropFilter blur sigma
+/// from a single [STweenAnimationBuilder] matching the popup's exact entry
+/// (220ms, easeOutCubic) and exit (200ms, easeOut) curves.
 class _DismissBarrier extends StatelessWidget {
   final PopOverlayContent popContent;
   final bool isExiting;
@@ -369,37 +320,68 @@ class _DismissBarrier extends StatelessWidget {
   }
 
   @override
-  // Build the tap-to-dismiss barrier with smooth fade-in / fade-out handoff.
+  // Build the tap-to-dismiss barrier with synchronized color and blur fade.
   Widget build(BuildContext context) {
     final barrierColor =
         popContent.dismissBarrierColor ?? Colors.black.withValues(alpha: 0.4);
-    final double targetOpacity = (renderVisualBarrier && !isExiting)
+    final double targetProgress = (renderVisualBarrier && !isExiting)
         ? 1.0
         : 0.0;
     final bool canInterceptTaps =
         PopOverlay.isActive && isTapOwner && !isExiting;
+    final bool animate = popContent.shouldAnimatePopup;
+    final Duration duration = !animate
+        ? Duration.zero
+        : (isExiting
+              ? const Duration(milliseconds: 280)
+              : const Duration(milliseconds: 320));
+    final Curve curve = isExiting ? Curves.easeOut : Curves.easeOutCubic;
 
-    final visualSurface = TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: targetOpacity),
-      duration: Duration(milliseconds: isExiting ? 220 : 250),
-      curve: Curves.fastEaseInToSlowEaseOut,
-      builder: (context, opacity, child) {
-        if (opacity <= 0.001) {
-          return const SizedBox.expand();
-        }
-        return Opacity(opacity: opacity, child: child);
-      },
-      child: SizedBox.expand(child: ColoredBox(color: barrierColor)),
-    );
+    // Keep a stable widget tree (IgnorePointer -> SInkButton ->
+    // STweenAnimationBuilder) so toggling canInterceptTaps never destroys the
+    // STweenAnimationBuilder state mid-fade. Explicit begin: 0.0 ensures the
+    // initial mount fades in smoothly in lockstep with the popup content.
+    // SInkButton mirrors the s_modal barrier so taps show the same splash.
+    return IgnorePointer(
+      ignoring: !canInterceptTaps,
+      child: SInkButton(
+        hitTestBehavior: HitTestBehavior.opaque,
+        scaleFactor: 1.0,
+        color: barrierColor.darken(0.2),
+        onTap: canInterceptTaps ? (_) => _handleBarrierTap() : null,
+        onLongPressEnd: canInterceptTaps ? (_) => _handleBarrierTap() : null,
+        child: STweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: targetProgress),
+          duration: duration,
+          curve: curve,
+          builder: (context, progress, child) {
+            if (progress <= 0.001) {
+              return const SizedBox.expand();
+            }
 
-    if (!canInterceptTaps) {
-      return IgnorePointer(ignoring: true, child: visualSurface);
-    }
+            final Widget colorLayer = Opacity(opacity: progress, child: child);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _handleBarrierTap,
-      child: visualSurface,
+            if (!popContent.shouldBlurBackground) {
+              return colorLayer;
+            }
+
+            final double sigma = 5.0 * progress;
+            return RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    child: const SizedBox.expand(),
+                  ),
+                  colorLayer,
+                ],
+              ),
+            );
+          },
+          child: SizedBox.expand(child: ColoredBox(color: barrierColor)),
+        ),
+      ),
     );
   }
 }
@@ -669,11 +651,11 @@ class _PopupContent extends StatelessWidget {
       // Use a subtle fade+scale for entry/exit.
       content = AnimatedOpacity(
         opacity: isExiting ? 0.0 : 1.0,
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 280),
         curve: Curves.easeOut,
         child: AnimatedScale(
           scale: isExiting ? 0.95 : 1.0,
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 280),
           curve: Curves.easeOut,
           child: content,
         ),

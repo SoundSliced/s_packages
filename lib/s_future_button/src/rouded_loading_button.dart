@@ -137,11 +137,13 @@ class MyRoundedLoadingButton extends StatefulWidget {
 /// State for [MyRoundedLoadingButton].
 class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
   final _state = BehaviorSubject<SButtonState>.seeded(SButtonState.idle);
+  StreamSubscription<SButtonState>? _stateSubscription;
   Color? onFocusColor;
 
   // Animation state variables
   int _squeezeAnimationKey = 0;
   int _bounceAnimationKey = 0;
+  int _resetGeneration = 0;
   bool _isSqueezing = false;
 
   @override
@@ -241,13 +243,12 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
               duration: widget.duration,
               curve: widget.curve,
               builder: (context, squeezeValue, child) {
-                final borderRadius = _isSqueezing
+                final targetWidth = _safeDouble(widget.width, 300);
+                final widthDelta = targetWidth - targetHeight;
+                final borderRadius = (_isSqueezing && widthDelta.abs() > 1e-6)
                     ? widget.borderRadius +
                           ((targetHeight - widget.borderRadius) *
-                              (1 -
-                                  (squeezeValue - targetHeight) /
-                                      (_safeDouble(widget.width, 300) -
-                                          targetHeight)))
+                              (1 - (squeezeValue - targetHeight) / widthDelta))
                     : widget.borderRadius;
 
                 return Semantics(
@@ -323,8 +324,8 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
     super.initState();
 
     // Sync state to controller
-    _state.stream.listen((event) {
-      if (!mounted) return;
+    _stateSubscription = _state.stream.listen((event) {
+      if (!mounted || widget.controller._state.isClosed) return;
       widget.controller._state.sink.add(event);
     });
 
@@ -334,6 +335,9 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
   @override
   void didUpdateWidget(covariant MyRoundedLoadingButton oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller._clearListeners();
+    }
     // Rebind this state's listeners to the controller on every update so
     // external calls like start/stop/success/error/reset affect the live
     // widget instance. This avoids stale listener pointers after hot reloads
@@ -343,6 +347,9 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
 
   @override
   void dispose() {
+    _resetGeneration++;
+    widget.controller._clearListeners();
+    _stateSubscription?.cancel();
     _state.close();
     super.dispose();
   }
@@ -362,6 +369,7 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
 
   void _start() {
     if (!mounted) return;
+    _resetGeneration++;
     setState(() {
       _isSqueezing = true;
       _squeezeAnimationKey++;
@@ -372,6 +380,7 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
 
   void _stop() {
     if (!mounted) return;
+    _resetGeneration++;
     setState(() {
       _isSqueezing = false;
       _squeezeAnimationKey++;
@@ -381,6 +390,7 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
 
   void _success() {
     if (!mounted) return;
+    _resetGeneration++;
     setState(() {
       _bounceAnimationKey++;
     });
@@ -389,6 +399,7 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
 
   void _error() {
     if (!mounted) return;
+    _resetGeneration++;
     setState(() {
       _bounceAnimationKey++;
     });
@@ -396,8 +407,9 @@ class _MyRoundedLoadingButtonState extends State<MyRoundedLoadingButton> {
   }
 
   void _reset() async {
+    final generation = ++_resetGeneration;
     if (widget.resetAfterDuration) await Future.delayed(widget.resetDuration);
-    if (!mounted) return;
+    if (!mounted || generation != _resetGeneration) return;
     setState(() {
       _isSqueezing = false;
       _squeezeAnimationKey++;
@@ -429,6 +441,14 @@ class SRoundedLoadingButtonController {
     _resetListener = resetListener;
   }
 
+  void _clearListeners() {
+    _startListener = null;
+    _stopListener = null;
+    _successListener = null;
+    _errorListener = null;
+    _resetListener = null;
+  }
+
   final BehaviorSubject<SButtonState> _state =
       BehaviorSubject<SButtonState>.seeded(SButtonState.idle);
 
@@ -437,6 +457,14 @@ class SRoundedLoadingButtonController {
 
   /// Gets the current state
   SButtonState? get currentState => _state.value;
+
+  /// Releases resources held by this controller.
+  void dispose() {
+    _clearListeners();
+    if (!_state.isClosed) {
+      _state.close();
+    }
+  }
 
   /// Notify listeners to start the loading animation
   void start() {

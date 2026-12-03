@@ -621,7 +621,7 @@ class _PopOverlayFrameDesignWidgetState
   }
 }
 
-class _FramedPopupEntryTransition extends StatefulWidget {
+class _FramedPopupEntryTransition extends StatelessWidget {
   final Widget child;
   final bool enabled;
 
@@ -632,44 +632,26 @@ class _FramedPopupEntryTransition extends StatefulWidget {
   });
 
   @override
-  State<_FramedPopupEntryTransition> createState() =>
-      _FramedPopupEntryTransitionState();
-}
-
-class _FramedPopupEntryTransitionState
-    extends State<_FramedPopupEntryTransition> {
-  bool _visible = false;
-
-  @override
-  void initState() {
-    // Start hidden when animations are enabled.
-    super.initState();
-    _visible = !widget.enabled;
-    if (widget.enabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() => _visible = true);
-      });
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     // If animation is disabled, return child directly.
-    if (!widget.enabled) {
-      return widget.child;
+    if (!enabled) {
+      return child;
     }
 
-    return AnimatedOpacity(
-      opacity: _visible ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 220),
+    // Use STweenAnimationBuilder starting on frame 0 so the popup entry moves
+    // in exact VSync lockstep with _DismissBarrier (320ms, Curves.easeOutCubic).
+    return STweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 320),
       curve: Curves.easeOutCubic,
-      child: AnimatedScale(
-        scale: _visible ? 1.0 : 0.96,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        child: widget.child,
-      ),
+      child: child,
+      builder: (context, progress, child) {
+        final scale = 0.96 + (0.04 * progress);
+        return Opacity(
+          opacity: progress,
+          child: Transform.scale(scale: scale, child: child),
+        );
+      },
     );
   }
 }

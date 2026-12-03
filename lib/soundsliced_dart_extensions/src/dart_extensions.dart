@@ -377,7 +377,7 @@ extension DurationExtensions<dynamics extends Duration> on Duration {
 
   //converts a Duration to a String '## sec', or '##:##', or '##:##:##' as appropriate
   String convertToEasyReadString() {
-    String hours = inHours.toString().padLeft(0, '2'),
+    String hours = inHours.toString().padLeft(2, '0'),
         minutes = inMinutes.remainder(60).toString().padLeft(2, '0'),
         seconds = inSeconds.remainder(60).toString().padLeft(2, '0');
 
@@ -453,7 +453,7 @@ extension DurationExtensions2<dynamics extends Duration?> on Duration? {
   //converts a Duration to a String '## sec', or '##:##', or '##:##:##' as appropriate
   String convertToString() {
     if (this != null) {
-      String hours = this!.inHours.toString().padLeft(0, '2'),
+      String hours = this!.inHours.toString().padLeft(2, '0'),
           minutes = this!.inMinutes.remainder(60).toString().padLeft(2, '0'),
           seconds = this!.inSeconds.remainder(60).toString().padLeft(2, '0');
 
@@ -622,23 +622,26 @@ extension DateTimeExtensions<dynamics extends DateTime> on DateTime {
     return 'DEC';
   }
 
+  static final Map<String, DateFormat> _atcDateFormatCache = {};
+  static final DateFormat _dayNameFormat = DateFormat('EEE');
+
   String toAtcDateString({
     bool atcFormat = true,
     bool withSeparators = true,
     String separator = "/",
   }) {
-    if (atcFormat) {
-      return DateFormat('yyyy${separator}MM${separator}dd').format(this);
-    }
-
-    //else
-    return DateFormat('dd${separator}MM${separator}yyyy').format(this);
+    final pattern = atcFormat
+        ? 'yyyy${separator}MM${separator}dd'
+        : 'dd${separator}MM${separator}yyyy';
+    final formatter = _atcDateFormatCache.putIfAbsent(
+      pattern,
+      () => DateFormat(pattern),
+    );
+    return formatter.format(this);
   }
 
   String getDayName() {
-    final DateFormat formatter = DateFormat('EEE');
-    final String dayName = formatter.format(this);
-    return dayName;
+    return _dayNameFormat.format(this);
   }
 
   DateTime convertToDate({bool isUtc = true, DateTime? date}) {
@@ -923,7 +926,8 @@ extension StringExtensions on String {
   /// Example: "[43, 168, 248, 193]" -> [43, 168, 248, 193]
   List<int> convertToListInt() {
     // Remove the square brackets and whitespace
-    String cleaned = replaceAll('[', '').replaceAll(']', '').trim();
+    final cleaned = replaceAll('[', '').replaceAll(']', '').trim();
+    if (cleaned.isEmpty) return [];
 
     // Split by comma and convert each element to int
     return cleaned.split(',').map((e) => int.parse(e.trim())).toList();
@@ -940,11 +944,41 @@ extension StringExtensions on String {
     return '${substring(0, cutoff)}$ellipsis';
   }
 
+  static final RegExp _camelCaseSplitRegex = RegExp(r'([a-z0-9])([A-Z])');
+  static final RegExp _identifierSeparatorRegex = RegExp(r'[_\-\s]+');
+
+  static final List<(RegExp, String)> _diacriticReplacements =
+      <(RegExp, String)>[
+        (RegExp(r'[àáâãäåāăą]', caseSensitive: false), 'a'),
+        (RegExp(r'[çćĉċč]', caseSensitive: false), 'c'),
+        (RegExp(r'[ďđ]', caseSensitive: false), 'd'),
+        (RegExp(r'[èéêëēĕėęě]', caseSensitive: false), 'e'),
+        (RegExp(r'[ƒ]', caseSensitive: false), 'f'),
+        (RegExp(r'[ĝğġģ]', caseSensitive: false), 'g'),
+        (RegExp(r'[ĥħ]', caseSensitive: false), 'h'),
+        (RegExp(r'[ìíîïĩīĭįı]', caseSensitive: false), 'i'),
+        (RegExp(r'[ĵ]', caseSensitive: false), 'j'),
+        (RegExp(r'[ķĸ]', caseSensitive: false), 'k'),
+        (RegExp(r'[ĺļľŀł]', caseSensitive: false), 'l'),
+        (RegExp(r'[ñńņňŉŋ]', caseSensitive: false), 'n'),
+        (RegExp(r'[òóôõöøōŏő]', caseSensitive: false), 'o'),
+        (RegExp(r'[ŕŗř]', caseSensitive: false), 'r'),
+        (RegExp(r'[śŝşš]', caseSensitive: false), 's'),
+        (RegExp(r'[ţťŧ]', caseSensitive: false), 't'),
+        (RegExp(r'[ùúûüũūŭůűų]', caseSensitive: false), 'u'),
+        (RegExp(r'[ŵ]', caseSensitive: false), 'w'),
+        (RegExp(r'[ýÿŷ]', caseSensitive: false), 'y'),
+        (RegExp(r'[źżž]', caseSensitive: false), 'z'),
+        (RegExp(r'[æ]', caseSensitive: false), 'ae'),
+        (RegExp(r'[œ]', caseSensitive: false), 'oe'),
+        (RegExp(r'[ß]', caseSensitive: false), 'ss'),
+      ];
+
   List<String> _splitIdentifierWords() {
     final normalized = replaceAllMapped(
-      RegExp(r'([a-z0-9])([A-Z])'),
+      _camelCaseSplitRegex,
       (m) => '${m.group(1)} ${m.group(2)}',
-    ).replaceAll(RegExp(r'[_\-\s]+'), ' ').trim();
+    ).replaceAll(_identifierSeparatorRegex, ' ').trim();
 
     if (normalized.isEmpty) return [];
 
@@ -964,40 +998,13 @@ extension StringExtensions on String {
   String removeDiacritics() {
     var value = this;
 
-    const groups = <String, String>{
-      r'[àáâãäåāăą]': 'a',
-      r'[çćĉċč]': 'c',
-      r'[ďđ]': 'd',
-      r'[èéêëēĕėęě]': 'e',
-      r'[ƒ]': 'f',
-      r'[ĝğġģ]': 'g',
-      r'[ĥħ]': 'h',
-      r'[ìíîïĩīĭįı]': 'i',
-      r'[ĵ]': 'j',
-      r'[ķĸ]': 'k',
-      r'[ĺļľŀł]': 'l',
-      r'[ñńņňŉŋ]': 'n',
-      r'[òóôõöøōŏő]': 'o',
-      r'[ŕŗř]': 'r',
-      r'[śŝşš]': 's',
-      r'[ţťŧ]': 't',
-      r'[ùúûüũūŭůűų]': 'u',
-      r'[ŵ]': 'w',
-      r'[ýÿŷ]': 'y',
-      r'[źżž]': 'z',
-      r'[æ]': 'ae',
-      r'[œ]': 'oe',
-      r'[ß]': 'ss',
-    };
-
-    groups.forEach((pattern, replacement) {
-      final regex = RegExp(pattern, caseSensitive: false);
+    for (final (regex, replacement) in _diacriticReplacements) {
       value = value.replaceAllMapped(regex, (match) {
         final source = match.group(0)!;
         final isUppercase = source == source.toUpperCase();
         return isUppercase ? replacement.toUpperCase() : replacement;
       });
-    });
+    }
 
     return value;
   }
@@ -1032,10 +1039,15 @@ extension ListGroupByExtension<T> on List<T> {
 //The output is: [[a, b], [c, d], [e, f], [g]]
 
 extension ListChunk<T> on List<T> {
-  List<List<T>> splitInChunks(int chunkSize) => [
-    for (var i = 0; i < length; i += chunkSize)
-      [for (var j = 0; j < chunkSize && i + j < length; j++) this[i + j]],
-  ];
+  List<List<T>> splitInChunks(int chunkSize) {
+    if (chunkSize <= 0) {
+      throw ArgumentError.value(chunkSize, 'chunkSize', 'Must be positive');
+    }
+    return [
+      for (var i = 0; i < length; i += chunkSize)
+        [for (var j = 0; j < chunkSize && i + j < length; j++) this[i + j]],
+    ];
+  }
 }
 
 //********************************** */
@@ -1066,15 +1078,12 @@ extension ColorExtensions on Color {
 //********************************** */
 
 extension OffsetExtensions on Offset {
-  double distanceTo(Offset offset) {
-    return sqrt(pow(offset.dx - dx, 2) + pow(offset.dy - dy, 2));
-  }
+  double distanceTo(Offset offset) => (offset - this).distance;
 
-  double distanceFrom(Offset offset) {
-    return sqrt(pow(dx - offset.dx, 2) + pow(dy - offset.dy, 2));
-  }
+  double distanceFrom(Offset offset) => (this - offset).distance;
 
   bool isInDirection(Offset other, Offset direction, [int count = 1]) {
+    if (direction == Offset.zero) return false;
     final diff = other - this;
     final normalized = direction / direction.distance;
     return count == 1
@@ -1233,9 +1242,10 @@ List<double> convertStringIntoDoubleList(String string) {
 extension MyScrollExtension on ScrollController {
   /// Scroll to bottom with given animation duration
   Future<void> animToBottomWithCurve({Duration? duration, Curve? curve}) async {
-    animateTo(
+    if (!hasClients) return;
+    await animateTo(
       position.maxScrollExtent,
-      duration: duration ?? Duration(milliseconds: 300),
+      duration: duration ?? const Duration(milliseconds: 300),
       curve: curve ?? Curves.easeInOut,
     );
   }
@@ -2318,8 +2328,9 @@ extension TimeOfDayExtension on TimeOfDay {
   TimeOfDay roundDown({
     Duration durationToRoundDown = const Duration(minutes: 5),
   }) {
-    final totalMinutes = hour * 60 + minute;
     final intervalMinutes = durationToRoundDown.inMinutes;
+    if (intervalMinutes <= 0) return this;
+    final totalMinutes = hour * 60 + minute;
     final roundedMinutes = (totalMinutes ~/ intervalMinutes) * intervalMinutes;
 
     return TimeOfDay(hour: roundedMinutes ~/ 60, minute: roundedMinutes % 60);
@@ -2803,6 +2814,11 @@ class TfcParameters {
 
   static void resetTfcValidator(GlobalKey<FormState> formKey) =>
       formKey.currentState!.reset();
+
+  void dispose() {
+    tfc.dispose();
+    focusNode.dispose();
+  }
 }
 
 //********************************** */

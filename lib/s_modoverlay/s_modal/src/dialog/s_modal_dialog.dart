@@ -57,19 +57,6 @@ class DialogModal extends StatefulWidget {
 class _DialogModalState extends State<DialogModal> {
   /// Current drag offset from the initial position
   Offset _dragOffset = Offset.zero;
-  bool _isVisible = false;
-
-  @override
-  void initState() {
-    super.initState();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {
-        _isVisible = !widget.isDismissing;
-      });
-    });
-  }
 
   @override
   // Keep drag offset in sync with configuration changes.
@@ -86,12 +73,6 @@ class _DialogModalState extends State<DialogModal> {
       // Reset the drag offset when dragging is disabled or alignment changes.
       setState(() {
         _dragOffset = Offset.zero;
-      });
-    }
-
-    if (oldWidget.isDismissing != widget.isDismissing) {
-      setState(() {
-        _isVisible = !widget.isDismissing;
       });
     }
   }
@@ -146,16 +127,21 @@ class _DialogModalState extends State<DialogModal> {
           : dialogContent,
     );
 
-    final animatedContent = AnimatedOpacity(
-      opacity: _isVisible ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
-      child: AnimatedScale(
-        scale: _isVisible ? 1.0 : 0.9,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        child: translatedContent,
-      ),
+    // Drive fade + scale with STweenAnimationBuilder starting on frame 0 so
+    // the dialog moves in exact VSync lockstep with _InterleavedModalBarrier
+    // (320ms easeOutCubic in / 280ms easeOut out).
+    final animatedContent = STweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: widget.isDismissing ? 0.0 : 1.0),
+      duration: Duration(milliseconds: widget.isDismissing ? 280 : 320),
+      curve: widget.isDismissing ? Curves.easeOut : Curves.easeOutCubic,
+      child: translatedContent,
+      builder: (context, progress, child) {
+        final scale = 0.9 + (0.1 * progress);
+        return Opacity(
+          opacity: progress,
+          child: Transform.scale(scale: scale, child: child),
+        );
+      },
     );
 
     // Handle positioning with smooth transitions between alignment and offset modes

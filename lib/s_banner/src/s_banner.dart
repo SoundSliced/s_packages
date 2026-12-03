@@ -122,19 +122,7 @@ class _SBannerState extends State<SBanner> {
       child: widget.child,
     );
 
-    if (!widget.isActive) {
-      if (widget.animateVisibility) {
-        return Stack(
-          children: [
-            measuredChild,
-            AnimatedOpacity(
-              opacity: 0,
-              duration: widget.animationDuration,
-              child: const SizedBox.shrink(),
-            ),
-          ],
-        );
-      }
+    if (!widget.isActive && !widget.animateVisibility) {
       return measuredChild;
     }
 
@@ -155,10 +143,13 @@ class _SBannerState extends State<SBanner> {
     }
 
     if (widget.animateVisibility) {
-      bannerWidget = AnimatedOpacity(
-        opacity: 1.0,
-        duration: widget.animationDuration,
-        child: bannerWidget,
+      bannerWidget = IgnorePointer(
+        ignoring: !widget.isActive,
+        child: AnimatedOpacity(
+          opacity: widget.isActive ? 1.0 : 0.0,
+          duration: widget.animationDuration,
+          child: bannerWidget,
+        ),
       );
     }
 
@@ -189,14 +180,16 @@ class _SBannerState extends State<SBanner> {
 
   Widget _buildBannerForCurrentMode() {
     if (!widget.isChildCircular || _childSize == null) {
-      return _BannerBox(
-        bannerPosition: widget.bannerPosition,
-        bannerColor: widget.bannerColor,
-        elevation: widget.elevation,
-        shadowColor: widget.shadowColor,
-        bannerContent: widget.bannerContent,
-        paintBannerShape: true,
-        gradient: widget.gradient,
+      return RepaintBoundary(
+        child: _BannerBox(
+          bannerPosition: widget.bannerPosition,
+          bannerColor: widget.bannerColor,
+          elevation: widget.elevation,
+          shadowColor: widget.shadowColor,
+          bannerContent: widget.bannerContent,
+          paintBannerShape: true,
+          gradient: widget.gradient,
+        ),
       );
     }
 
@@ -212,23 +205,27 @@ class _SBannerState extends State<SBanner> {
       height: childSize.height,
       child: Stack(
         children: [
-          CustomPaint(
-            size: Size(childSize.width, childSize.height),
-            painter: _CircularBannerPainter(
-              bannerPosition: widget.bannerPosition,
-              bannerColor: widget.bannerColor,
-              shadowColor: widget.shadowColor,
-              elevation: widget.elevation,
-              radius: radius,
-              thickness: thickness,
+          RepaintBoundary(
+            child: CustomPaint(
+              size: Size(childSize.width, childSize.height),
+              painter: _CircularBannerPainter(
+                bannerPosition: widget.bannerPosition,
+                bannerColor: widget.bannerColor,
+                shadowColor: widget.shadowColor,
+                elevation: widget.elevation,
+                radius: radius,
+                thickness: thickness,
+              ),
             ),
           ),
-          _CircularBannerContent(
-            bannerPosition: widget.bannerPosition,
-            radius: radius,
-            thickness: thickness,
-            childSize: childSize,
-            child: widget.bannerContent,
+          RepaintBoundary(
+            child: _CircularBannerContent(
+              bannerPosition: widget.bannerPosition,
+              radius: radius,
+              thickness: thickness,
+              childSize: childSize,
+              child: widget.bannerContent,
+            ),
           ),
         ],
       ),
@@ -614,8 +611,6 @@ class _RenderSizeReporter extends RenderProxyBox {
 
   set onSizeChanged(ValueChanged<Size> callback) {
     _onSizeChanged = callback;
-    // When callback changes, reset last size to force a report
-    _lastSize = null;
   }
 
   @override

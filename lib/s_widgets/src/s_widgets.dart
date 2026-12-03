@@ -8,7 +8,7 @@ import 'package:flutter_web_frame/flutter_web_frame.dart';
 import 'package:new_loading_indicator/new_loading_indicator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:s_packages/s_packages.dart';
-import 'package:sizer/sizer.dart' show SizerExt, Sizer;
+import 'package:sizer/sizer.dart' show Sizer;
 
 // Static widgets for performance optimization
 class _StaticBuilderWidgets {
@@ -25,17 +25,6 @@ class _StaticBuilderWidgets {
     minWidth: 10,
     minHeight: 10,
   );
-
-  // Cached error widget factory
-  static final Map<String, Widget> _errorWidgetCache = <String, Widget>{};
-
-  static Widget getErrorWidget(dynamic error) {
-    final errorString = 'Error: $error';
-    return _errorWidgetCache.putIfAbsent(
-      errorString,
-      () => Text(errorString, style: errorTextStyle),
-    );
-  }
 }
 
 ///**************  Keyboard Extensions  ****************** */
@@ -76,7 +65,7 @@ class InputDoneView extends StatelessWidget {
     KeyboardOverlay.removeOverlay();
 
     //pop out of the keyboard Focus
-    FocusScope.of(context).requestFocus(FocusNode());
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   @override
@@ -142,6 +131,7 @@ class KeyboardOverlay {
 
   static void removeOverlay() {
     OverlayInterleaveManager.unregisterLayer(_layerId);
+    onTapProvided = null;
     // Note: onTapProvided is called in InputDoneView.onPressed, not here
     // to avoid double-calling when Done button is tapped
   }
@@ -154,7 +144,7 @@ class _KeyboardDoneLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      bottom: MediaQuery.of(context).viewInsets.bottom,
+      bottom: MediaQuery.viewInsetsOf(context).bottom,
       right: 0.0,
       left: 0.0,
       child: InputDoneView(onTap: KeyboardOverlay.onTapProvided),
@@ -262,20 +252,9 @@ class MountedState<T extends StatefulWidget> extends State<T> {
 
   @override
   void setState(VoidCallback fn) {
-    //only calls setState when mounted
-    if (mounted) {
-      super.setState(fn);
-    } else {
-      // For debugging purposes, can log when setState is called on an unmounted widget
-      // Future.delayed(
-      //   Duration.zero,
-      // () {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          super.setState(fn);
-        }
-      });
-    }
+    // Only call setState when mounted
+    if (!mounted) return;
+    super.setState(fn);
   }
 }
 
@@ -334,22 +313,20 @@ extension GenericExtensions<dynamics extends Widget> on Widget {
 //Snackbar extensions to BuildContext (as per Supabase: https://supabase.com/docs/guides/with-flutter#get-the-api-keys)
 /// Convenience snackbar helpers on [BuildContext].
 extension ShowSnackBar on BuildContext {
-  void showSnackBar({
-    required String message,
-    Color backgroundColor = Colors.white,
-  }) {
+  void showSnackBar({required String message, Color? backgroundColor}) {
     // Use a post-frame callback to ensure the context is valid
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Verify the context is still mounted and valid
       if (!mounted) return;
 
+      final scheme = Theme.of(this).colorScheme;
+      final resolvedBg = backgroundColor ?? scheme.inverseSurface;
       Modal.showSnackbar(
         context: this,
         text: message,
-        backgroundColor: backgroundColor,
+        backgroundColor: resolvedBg,
         textColor:
-            ThemeData.estimateBrightnessForColor(backgroundColor) ==
-                Brightness.light
+            ThemeData.estimateBrightnessForColor(resolvedBg) == Brightness.light
             ? Colors.black87
             : Colors.white,
       );
@@ -357,7 +334,10 @@ extension ShowSnackBar on BuildContext {
   }
 
   void showErrorSnackBar({required String message}) {
-    showSnackBar(message: message, backgroundColor: Colors.red);
+    showSnackBar(
+      message: message,
+      backgroundColor: Theme.of(this).colorScheme.error,
+    );
   }
 }
 
@@ -386,11 +366,14 @@ class SDivider extends StatelessWidget {
       child: Container(
         height:
             (isVertical ? lineLength : lineThickness) ??
-            (isVertical ? 100.h : 5),
+            (isVertical ? double.infinity : 5),
         width:
             (isVertical ? lineThickness : lineLength) ??
-            (isVertical ? 5 : 100.w),
-        color: lineColor ?? Colors.black.withValues(alpha: lineOpacity ?? 0.5),
+            (isVertical ? 5 : double.infinity),
+        color:
+            lineColor ??
+            Theme.of(context).colorScheme.outlineVariant
+                .withValues(alpha: lineOpacity ?? 1.0),
       ),
     );
   }
@@ -563,7 +546,7 @@ class SIconButton extends StatelessWidget {
               label!,
               style: TextStyle(
                 fontSize: 9,
-                color: color ?? Colors.black.withValues(alpha: 0.5),
+                color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.bold,
               ),
               textAlign: TextAlign.center,
@@ -596,8 +579,8 @@ class SBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Return child directly when blur is disabled
-    if (!isEnabled && !isAnimated) return child;
+    // Return child directly when blur is disabled or sigma is non-positive
+    if (!isEnabled || (blurAmountOnX <= 0 && blurAmountOnY <= 0)) return child;
 
     return isAnimated == false
         ? ImageFiltered(
@@ -609,17 +592,14 @@ class SBlur extends StatelessWidget {
             child: child,
           )
         : child.animate(
-            key: ValueKey("SBlur${child.hashCode}"),
-            effects: isAnimated == true
-                ? [BlurEffect(duration: animationDuration ?? 0.3.sec)]
-                : [],
+            effects: [BlurEffect(duration: animationDuration ?? 0.3.sec)],
           );
   }
 }
 
 // Helper widget to measure child size during layout
 /// Reports child size changes after layout via [onChange].
-class MeasureChildSizeWidget extends StatelessWidget {
+class MeasureChildSizeWidget extends StatefulWidget {
   final Widget child;
 
   final void Function(Size size) onChange;
@@ -631,21 +611,31 @@ class MeasureChildSizeWidget extends StatelessWidget {
   });
 
   @override
+  State<MeasureChildSizeWidget> createState() => _MeasureChildSizeWidgetState();
+}
+
+class _MeasureChildSizeWidgetState extends State<MeasureChildSizeWidget> {
+  Size? _lastSize;
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         // Use addPostFrameCallback to get the size after layout
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          final renderBox = context.findRenderObject() as RenderBox?;
-          if (renderBox != null) {
-            final newSize = renderBox.size;
-
-            onChange(newSize);
+          if (!mounted || !context.mounted) return;
+          final renderObject = context.findRenderObject();
+          if (renderObject is RenderBox && renderObject.hasSize) {
+            final newSize = renderObject.size;
+            if (newSize != _lastSize) {
+              _lastSize = newSize;
+              widget.onChange(newSize);
+            }
           }
         });
 
         // Return the child directly; size measurement is handled in the callback
-        return child;
+        return widget.child;
       },
     );
   }
@@ -753,23 +743,17 @@ class SAnimatedBlur extends StatefulWidget {
 }
 
 class _SAnimatedBlurState extends State<SAnimatedBlur> {
-  bool _isBlurred = false;
+  late bool _isBlurred;
 
   @override
   void initState() {
     super.initState();
-    // Trigger animation on next frame
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        setState(() => _isBlurred = widget.isBlurred);
-      }
-    });
+    _isBlurred = widget.isBlurred;
   }
 
   @override
   void didUpdateWidget(SAnimatedBlur oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Animate when isAnimated changes
     if (oldWidget.isBlurred != widget.isBlurred) {
       setState(() => _isBlurred = widget.isBlurred);
     }
@@ -777,28 +761,32 @@ class _SAnimatedBlurState extends State<SAnimatedBlur> {
 
   @override
   Widget build(BuildContext context) {
-    return STweenAnimationBuilder<double>(
-      key: ValueKey(_isBlurred),
-      tween: Tween<double>(
-        begin: _isBlurred ? 0.0 : 1.0,
-        end: _isBlurred ? 1.0 : 0.0,
+    final Widget content = ClipRRect(
+      borderRadius: widget.borderRadius ?? BorderRadius.circular(32),
+      child: Opacity(
+        opacity: widget.opacity ?? 1.0,
+        child: widget.child ?? const SizedBox.shrink(),
       ),
+    );
+
+    return STweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: _isBlurred ? 1.0 : 0.0),
       duration: widget.duration ?? 0.3.sec,
       curve: Curves.easeOut,
-      builder: (context, value, child) => ImageFiltered(
-        imageFilter: ImageFilter.blur(
-          sigmaX: value * 10.0,
-          sigmaY: value * 10.0,
-          tileMode: TileMode.decal,
-        ),
-        child: ClipRRect(
-          borderRadius: widget.borderRadius ?? BorderRadius.circular(32),
-          child: Opacity(
-            opacity: widget.opacity ?? 1.0,
-            child: widget.child ?? const SizedBox.shrink(),
+      child: content,
+      builder: (context, value, child) {
+        if (value <= 0.0) {
+          return child!;
+        }
+        return ImageFiltered(
+          imageFilter: ImageFilter.blur(
+            sigmaX: value * 10.0,
+            sigmaY: value * 10.0,
+            tileMode: TileMode.decal,
           ),
-        ),
-      ),
+          child: child,
+        );
+      },
     );
   }
 }
@@ -879,19 +867,20 @@ class ExpandCollapseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SButton(
       onTap: (pos) => onTap(!isExpanded),
       child: Container(
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: Colors.blue.shade100.withValues(alpha: 0.6),
+          color: scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: Colors.grey.shade800, width: 0.5),
+          border: Border.all(color: scheme.outlineVariant, width: 0.8),
         ),
         child: Icon(
           isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
           size: 12,
-          color: Colors.grey.shade700,
+          color: scheme.onSurfaceVariant,
         ),
       ),
     );
@@ -910,6 +899,7 @@ class TextFormFieldClearButton extends StatelessWidget {
     // TextFormField Suffix Widget for clear button
     if (onPressed == null) return const SizedBox.shrink();
 
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: 3.rightPad,
       child: SButton(
@@ -918,7 +908,7 @@ class TextFormFieldClearButton extends StatelessWidget {
         child: SizedBox(
           width: 10,
           height: 10,
-          child: const Icon(Icons.clear, color: Colors.redAccent, size: 11),
+          child: Icon(Icons.clear, color: scheme.error, size: 11),
         ),
       ),
     );

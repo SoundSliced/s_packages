@@ -9,6 +9,7 @@ import 'package:s_packages/s_modoverlay/s_modoverlay.dart';
 import 'package:webview_flutter/webview_flutter.dart' as webview_flutter;
 
 import '../../_debug_log.dart';
+import '../web_utils/web_utils.dart' as web_utils;
 import '../webview_desktop/webview_desktop.dart' as webview_desktop;
 
 /// A navigation decision for URL requests.
@@ -164,6 +165,16 @@ class WebViewController {
   /// Optional callback to decide whether a navigation should proceed.
   SWebViewNavigationRequestCallback? onNavigationRequest;
 
+  /// Optional callback for link clicks inside a proxied `srcdoc` page (web).
+  ValueChanged<String>? onWebNavigateRequest;
+
+  Object? _webIframe;
+  void Function()? _disposeWebLoadListener;
+  void Function()? _disposeWebMessageListener;
+
+  /// The underlying `HTMLIFrameElement` on web (or `null` on native).
+  Object? get webIframe => _webIframe;
+
   /// Current platform capabilities.
   SWebViewPlatformCapabilities get capabilities => SWebViewPlatformCapabilities(
     canUseNativeWebView: true,
@@ -178,6 +189,7 @@ class WebViewController {
 
   Uri? _initialUri;
   bool _isInitializing = false;
+  bool _isDisposed = false;
   Completer<void>? _initializationCompleter;
 
   /// Creates a new WebViewController instance.
@@ -210,6 +222,8 @@ class WebViewController {
     ValueChanged<Uri>? onPageFinished,
     ValueChanged<String>? onJavaScriptMessage,
     SWebViewNavigationRequestCallback? onNavigationRequest,
+    ValueChanged<String>? onWebNavigateRequest,
+    String? initialHtml,
   }) async {
     // Only apply custom headers if explicitly provided
     this.customHeaders = customHeaders ?? {};
@@ -224,18 +238,27 @@ class WebViewController {
     this.onPageFinished = onPageFinished;
     this.onJavaScriptMessage = onJavaScriptMessage;
     this.onNavigationRequest = onNavigationRequest;
+    this.onWebNavigateRequest = onWebNavigateRequest;
     _initialUri = uri;
 
     if (_isInitializing) {
       await _initializationCompleter?.future;
       if (is_init) {
-        await loadUri(uri);
+        if (initialHtml != null) {
+          await loadHtmlString(initialHtml, baseUri: uri);
+        } else {
+          await loadUri(uri);
+        }
       }
       return;
     }
 
     if (is_init) {
-      await loadUri(uri);
+      if (initialHtml != null) {
+        await loadHtmlString(initialHtml, baseUri: uri);
+      } else {
+        await loadUri(uri);
+      }
       return;
     }
 
@@ -254,11 +277,51 @@ class WebViewController {
 
       if (is_mobile) {
         final webview_flutter.PlatformWebViewControllerCreationParams params =
-            const webview_flutter.PlatformWebViewControllerCreationParams();
+            web_utils.createWebViewCreationParams();
+        _webIframe = web_utils.extractWebIframe(params);
 
         webview_mobile_controller = webview_flutter
             .WebViewController.fromPlatformCreationParams(params);
         setState(() {});
+        if (kIsWeb && _webIframe != null) {
+          _disposeWebLoadListener?.call();
+          _disposeWebLoadListener = web_utils.attachIframeLoadListener(
+            _webIframe,
+            () {
+              if (_isDisposed) return;
+              isLoadingNotifier.value = false;
+              this.onProgress?.call(100);
+              final loadedUri = currentUrlNotifier.value ?? _initialUri;
+              if (loadedUri != null) {
+                this.onPageFinished?.call(loadedUri);
+              }
+            },
+          );
+          _disposeWebMessageListener?.call();
+          _disposeWebMessageListener = web_utils.attachWindowMessageListener(
+            _webIframe,
+            (data) {
+              if (_isDisposed) return;
+              final type = data['type'];
+              if (type == 'swebview_navigate') {
+                final targetUrl = data['url']?.toString();
+                if (targetUrl != null && targetUrl.isNotEmpty) {
+                  this.onWebNavigateRequest?.call(targetUrl);
+                }
+              } else if (type == 'swebview_title') {
+                final title = data['title']?.toString();
+                if (title != null && title.isNotEmpty) {
+                  pageTitleNotifier.value = title;
+                }
+              } else if (type == 'swebview_js_message') {
+                final msg = data['message']?.toString();
+                if (msg != null) {
+                  this.onJavaScriptMessage?.call(msg);
+                }
+              }
+            },
+          );
+        }
         if (!kIsWeb) {
           webview_mobile_controller.setJavaScriptMode(
             webview_flutter.JavaScriptMode.unrestricted,
@@ -345,7 +408,11 @@ Page resource error:
             },
           );
         }
-        await _loadRequest(uri);
+        if (initialHtml != null) {
+          await loadHtmlString(initialHtml, baseUri: uri);
+        } else {
+          await _loadRequest(uri);
+        }
 
         // #docregion platform_features
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -412,10 +479,16 @@ Page resource error:
 
   /// Disposes platform resources associated with this controller.
   void dispose() {
-    if (is_init == false) {
+    if (_isDisposed) {
       return;
     }
-    if (is_desktop) {
+    _isDisposed = true;
+    _disposeWebLoadListener?.call();
+    _disposeWebLoadListener = null;
+    _disposeWebMessageListener?.call();
+    _disposeWebMessageListener = null;
+    _webIframe = null;
+    if (is_init && is_desktop) {
       try {
         webview_desktop_controller.close();
       } catch (e) {
@@ -478,7 +551,36 @@ Page resource error:
     }
   }
 
+  /// Loads an HTML document directly into the webview (`srcdoc` on web).
+  Future<void> loadHtmlString(String html, {Uri? baseUri}) async {
+    if (kIsWeb && _webIframe != null) {
+      isLoadingNotifier.value = true;
+      onProgress?.call(0);
+      if (baseUri != null) {
+        currentUrlNotifier.value = baseUri;
+        onPageStarted?.call(baseUri);
+        onUrlChanged?.call(baseUri);
+      }
+      web_utils.loadHtmlInIframe(_webIframe, html);
+      return;
+    }
+    if (is_mobile) {
+      await webview_mobile_controller.loadHtmlString(
+        html,
+        baseUrl: baseUri?.toString(),
+      );
+    }
+  }
+
   Future<void> _loadRequest(Uri uri) async {
+    if (kIsWeb) {
+      web_utils.prepareIframeForDirectLoad(_webIframe);
+      isLoadingNotifier.value = true;
+      onProgress?.call(0);
+      currentUrlNotifier.value = uri;
+      onPageStarted?.call(uri);
+      onUrlChanged?.call(uri);
+    }
     if (customHeaders.isNotEmpty) {
       await webview_mobile_controller
           .loadRequest(uri, headers: customHeaders)

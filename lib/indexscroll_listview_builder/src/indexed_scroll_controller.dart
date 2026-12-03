@@ -52,7 +52,11 @@ class IndexedScrollController {
     this.alignmentPolicy = ScrollPositionAlignmentPolicy.keepVisibleAtStart,
     this.endOfFramePasses = 6,
     this.maxFramePasses = 12,
-  }) : _scrollController = scrollController ?? ScrollController();
+  }) : _ownsScrollController = scrollController == null,
+       _scrollController = scrollController ?? ScrollController();
+
+  /// Whether this instance created and owns [_scrollController].
+  final bool _ownsScrollController;
 
   /// The underlying scroll controller used for actual scrolling operations.
   final ScrollController _scrollController;
@@ -412,22 +416,22 @@ class IndexedScrollController {
       return desiredIndex;
     }
 
-    // Collect all currently registered indices
-    final available = <int>[];
+    // Find min and max registered indices without allocating an intermediate list
+    int? min;
+    int? max;
     for (var i = 0; i < _registeredKeys.length; i++) {
       if (_registeredKeys[i] != null) {
-        available.add(i);
+        min ??= i;
+        max = i;
       }
     }
 
     // No registered items available
-    if (available.isEmpty) {
+    if (min == null || max == null) {
       return null;
     }
 
     // Clamp the desired index to the available range
-    final min = available.first;
-    final max = available.last;
     final clamped = desiredIndex.clamp(min, max);
 
     // Double-check if the clamped index is registered (already checked above for desiredIndex)
@@ -489,11 +493,8 @@ class IndexedScrollController {
   /// responsible for disposing it.
   void dispose() {
     programmaticScrollIndex.dispose();
-    // Only dispose if we own the scroll controller (i.e., it was created internally)
-    // If an external controller was provided, the owner is responsible for disposal
-    if (_scrollController.hasClients) {
-      // Don't dispose here - let the owner handle it
-      // This is a no-op for external controllers
+    if (_ownsScrollController) {
+      _scrollController.dispose();
     }
   }
 }

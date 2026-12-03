@@ -212,7 +212,10 @@ class _SFutureButtonState extends State<SFutureButton> {
       isDisabled: !widget.isEnabled,
       child: Box(
         height: widget.height != null
-            ? widget.height! - (25 * (widget.showErrorMessage ? 1 : 0))
+            ? (widget.height! - (25 * (widget.showErrorMessage ? 1 : 0))).clamp(
+                1.0,
+                double.infinity,
+              )
             : 70,
         //  color: yellow,
         child: Column(
@@ -325,7 +328,12 @@ class _SFutureButtonController {
   bool get isDisposed => _isDisposed;
 
   void dispose() {
+    if (_isDisposed) return;
     _isDisposed = true;
+    controller.state.dispose();
+    controller.dispose();
+    errorMessageController.dispose();
+    overlayController.dispose();
   }
 
   //---------------------------------//

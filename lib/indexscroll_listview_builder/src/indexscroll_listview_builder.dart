@@ -401,6 +401,10 @@ class _IndexScrollListViewBuilderState
   /// is a no-op to prevent desynchronising [_currentKeys] from the AnimatedList.
   bool _isDiffInProgress = false;
 
+  /// Generation counter incremented on each diff, reset, or disposal so
+  /// in-flight staggered removal delays and timers are invalidated.
+  int _diffGeneration = 0;
+
   @override
   void initState() {
     super.initState();
@@ -417,7 +421,6 @@ class _IndexScrollListViewBuilderState
     } else {
       // Create and manage our own controller
       _scrollController = IndexedScrollController(
-        scrollController: ScrollController(),
         alignment: widget.scrollAlignment ?? 0.2,
         duration: widget.scrollAnimationDuration,
         curve: Curves.easeOut,
@@ -430,6 +433,7 @@ class _IndexScrollListViewBuilderState
 
     // Seed the key list for AnimatedList bookkeeping (if animations enabled)
     if (widget.enableRowAnimations) {
+      _animatedListInitialised = true;
       for (int i = 0; i < widget.itemCount; i++) {
         _currentKeys.add(_rowKey(i));
       }
@@ -531,7 +535,23 @@ class _IndexScrollListViewBuilderState
     super.didUpdateWidget(oldWidget);
 
     // ── AnimatedList key-based diffing ─────────────────────────
-    if (widget.enableRowAnimations && _animatedListInitialised) {
+    if (oldWidget.enableRowAnimations != widget.enableRowAnimations) {
+      _diffGeneration++;
+      _pendingInsertionTimer?.cancel();
+      _pendingInsertionTimer = null;
+      _pendingInsertionNewKeys = null;
+      _isDiffInProgress = false;
+      _builtWidgets.clear();
+      _currentKeys.clear();
+      if (widget.enableRowAnimations) {
+        _animatedListInitialised = true;
+        for (int i = 0; i < widget.itemCount; i++) {
+          _currentKeys.add(_rowKey(i));
+        }
+      } else {
+        _animatedListInitialised = false;
+      }
+    } else if (widget.enableRowAnimations && _animatedListInitialised) {
       if (oldWidget.itemCount != widget.itemCount ||
           !identical(oldWidget.itemKeyBuilder, widget.itemKeyBuilder)) {
         // Check if this is a "structural reset" (e.g., filtering) rather than
@@ -552,9 +572,13 @@ class _IndexScrollListViewBuilderState
     // Case 1: New external controller provided
     if (widget.controller != null &&
         !identical(widget.controller, _scrollController)) {
-      // Dispose old controller if we owned it
+      // Dispose old controller if we owned it, or detach listener from old external one
       if (_ownsController) {
-        _scrollController.controller.dispose();
+        _scrollController.dispose();
+      } else {
+        _scrollController.programmaticScrollIndex.removeListener(
+          _handleProgrammaticScroll,
+        );
       }
       // Switch to the new external controller
       _scrollController = widget.controller!;
@@ -566,9 +590,12 @@ class _IndexScrollListViewBuilderState
     }
     // Case 2: External controller removed, need to create our own
     else if (widget.controller == null && !_ownsController) {
+      // Detach listener from the old external controller
+      _scrollController.programmaticScrollIndex.removeListener(
+        _handleProgrammaticScroll,
+      );
       // Create a new internal controller
       _scrollController = IndexedScrollController(
-        scrollController: ScrollController(),
         alignment: widget.scrollAlignment ?? 0.2,
         duration: widget.scrollAnimationDuration,
         curve: Curves.easeOut,
@@ -591,14 +618,9 @@ class _IndexScrollListViewBuilderState
       // what we're scrolling to (user is following the imperative scroll)
       final skipBecauseProgrammatic = _isHandlingProgrammaticScroll;
 
+      indexToScrollTo = widget.indexToScrollTo!;
       if (!skipBecauseProgrammatic) {
-        setState(() {
-          indexToScrollTo = widget.indexToScrollTo!;
-          _autoScroll();
-        });
-      } else {
-        // Just update the target without scrolling
-        indexToScrollTo = widget.indexToScrollTo!;
+        _autoScroll();
       }
     }
     // NEW: Auto-restore logic - only triggers when ALL these conditions are met:
@@ -623,33 +645,30 @@ class _IndexScrollListViewBuilderState
       // is different, and we've already had the first rebuild after that scroll.
       // This is a subsequent "external" rebuild.
       // User didn't update indexToScrollTo in callback → auto-restore to home position.
-      setState(() {
-        indexToScrollTo = widget.indexToScrollTo!;
-        _autoScroll();
-      });
+      indexToScrollTo = widget.indexToScrollTo!;
+      _autoScroll();
     }
 
     // Handle offset changes - re-initialize to recalculate with new offset
     if (oldWidget.numberOfOffsetedItemsPriorToSelectedItem !=
         widget.numberOfOffsetedItemsPriorToSelectedItem) {
-      setState(() {
-        initializeAll();
-      });
+      initializeAll();
     }
   }
 
   @override
   void dispose() {
+    _diffGeneration++;
     _pendingInsertionTimer?.cancel();
     _pendingInsertionTimer = null;
+    _pendingInsertionNewKeys = null;
     _isDiffInProgress = false;
     // Only dispose the controller if we created it internally
     // External controllers are managed by their owner, not by us
     if (_ownsController) {
-      _scrollController.controller.dispose();
-    }
-    // Detach listener from external controller if present
-    if (!_ownsController) {
+      _scrollController.dispose();
+    } else {
+      // Detach listener from external controller if present
       _scrollController.programmaticScrollIndex.removeListener(
         _handleProgrammaticScroll,
       );
@@ -754,6 +773,8 @@ class _IndexScrollListViewBuilderState
     final state = _animatedListKey.currentState;
     if (state == null) return;
 
+    final int generation = ++_diffGeneration;
+
     // Compute the list of keys that should exist after this update.
     final List<Key> newKeys = <Key>[];
     for (int i = 0; i < widget.itemCount; i++) {
@@ -800,18 +821,20 @@ class _IndexScrollListViewBuilderState
           final int delayMs = (i * perItemMs).clamp(0, maxStaggerMs);
           final bool isLast = i == removalOldIndices.length - 1;
           Future.delayed(Duration(milliseconds: delayMs), () {
-            if (!mounted) return;
+            if (!mounted || generation != _diffGeneration) return;
             final s = _animatedListKey.currentState;
-            if (s == null) return;
-            s.removeItem(
-              oldIndex,
-              (context, animation) =>
-                  _buildRemovedItem(context, oldIndex, animation),
-              duration: widget.rowAnimationDuration,
-            );
+            if (s != null) {
+              s.removeItem(
+                oldIndex,
+                (context, animation) =>
+                    _buildRemovedItem(context, oldIndex, animation),
+                duration: widget.rowAnimationDuration,
+              );
+            }
             // Clear the diff-in-progress flag after the last staggered
-            // removal fires, but only if there are no pending insertions
-            // (insertions manage the flag themselves).
+            // removal fires (even if AnimatedListState was null), unless
+            // there are pending insertions (insertions manage the flag
+            // themselves).
             if (isLast && _pendingInsertionTimer == null) {
               _isDiffInProgress = false;
             }
@@ -876,7 +899,7 @@ class _IndexScrollListViewBuilderState
       _pendingInsertionNewKeys = newKeys;
       _pendingInsertionTimer = Timer(Duration(milliseconds: totalDelayMs), () {
         _pendingInsertionTimer = null;
-        if (!mounted) {
+        if (!mounted || generation != _diffGeneration) {
           _pendingInsertionNewKeys = null;
           _isDiffInProgress = false;
           return;
@@ -946,8 +969,10 @@ class _IndexScrollListViewBuilderState
   /// a fresh one with the correct initialItemCount, ensuring all rows
   /// are constructed against the current data source.
   void _resetAnimatedList() {
+    _diffGeneration++;
     _pendingInsertionTimer?.cancel();
     _pendingInsertionTimer = null;
+    _pendingInsertionNewKeys = null;
     _isDiffInProgress = false;
     _currentKeys
       ..clear()
@@ -955,11 +980,9 @@ class _IndexScrollListViewBuilderState
     _builtWidgets.clear();
 
     final retiring = _animatedListKey;
-    setState(() {
-      _retiringAnimatedListKey = retiring;
-      _animatedListKey = GlobalKey<AnimatedListState>();
-      _animatedListInitialised = true;
-    });
+    _retiringAnimatedListKey = retiring;
+    _animatedListKey = GlobalKey<AnimatedListState>();
+    _animatedListInitialised = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && identical(_retiringAnimatedListKey, retiring)) {
         setState(() => _retiringAnimatedListKey = null);
@@ -992,7 +1015,6 @@ class _IndexScrollListViewBuilderState
         // Build the core list — either AnimatedList or ListView.builder
         Widget listWidget;
         if (useAnimated) {
-          _animatedListInitialised = true;
           listWidget = AnimatedList(
             key: _animatedListKey,
             initialItemCount: widget.itemCount,

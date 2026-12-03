@@ -12,6 +12,7 @@ GlobalKey? _activeAnchorKey;
 class _BubbleBuildWidget extends StatefulWidget {
   final BubbleLabelContent content;
   final List<Effect<dynamic>> effects;
+  final bool? isActive;
   final bool shouldIgnorePointer;
 
   /// The RenderBox of the Overlay where this bubble is inserted.
@@ -22,6 +23,7 @@ class _BubbleBuildWidget extends StatefulWidget {
   const _BubbleBuildWidget({
     required this.content,
     required this.effects,
+    required this.isActive,
     required this.shouldIgnorePointer,
     this.overlayRenderBox,
   });
@@ -34,6 +36,7 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
     with WidgetsBindingObserver {
   Offset _currentPosition = Offset.zero;
   Size _currentSize = const Size(100, 40);
+  bool _positionUpdateScheduled = false;
 
   @override
   void initState() {
@@ -41,9 +44,7 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
     WidgetsBinding.instance.addObserver(this);
     _updatePosition();
     // Schedule a post-frame callback to update position after layout
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _updatePosition();
-    });
+    _schedulePositionUpdate();
   }
 
   @override
@@ -59,7 +60,10 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
   }
 
   void _schedulePositionUpdate() {
+    if (_positionUpdateScheduled) return;
+    _positionUpdateScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _positionUpdateScheduled = false;
       if (mounted) _updatePosition();
     });
   }
@@ -200,11 +204,6 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
 
   @override
   Widget build(BuildContext context) {
-    // Schedule position update for next frame to catch layout changes
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _updatePosition();
-    });
-
     return Positioned(
       // Vertical position: bubble bottom at (anchor top - padding).
       // Positive padding => bubble above anchor; negative => below.
@@ -244,60 +243,66 @@ class _BubbleBuildWidgetState extends State<_BubbleBuildWidget>
             );
             // Just observe - don't consume, let child widgets handle the tap
           },
-          child: Builder(
-            builder: (context) {
-              final hasBorder = widget.content.borderColor != null;
-              final Widget bubbleStack = hasBorder
-                  ? _BorderedBubbleWidget(
-                      bubbleColor: widget.content.bubbleColor,
-                      borderColor: widget.content.borderColor!,
-                      borderWidth: widget.content.borderWidth,
-                      borderRadius: widget.content.borderRadius,
-                      contentPadding: widget.content.contentPadding,
-                      content: widget.content.child ?? Container(),
-                    )
-                  : Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        //the arrow tip of the bubble
-                        Positioned(
-                          bottom: -12,
-                          left: 0,
-                          right: 0,
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Transform.scale(
-                              scale: 2.0,
-                              child: Icon(
-                                Icons.arrow_drop_down,
-                                color: widget.content.bubbleColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                        _BubbleWidget(
+          child:
+              Builder(
+                builder: (context) {
+                  final hasBorder = widget.content.borderColor != null;
+                  final Widget bubbleStack = hasBorder
+                      ? _BorderedBubbleWidget(
                           bubbleColor: widget.content.bubbleColor,
+                          borderColor: widget.content.borderColor!,
+                          borderWidth: widget.content.borderWidth,
                           borderRadius: widget.content.borderRadius,
                           contentPadding: widget.content.contentPadding,
                           content: widget.content.child ?? Container(),
-                        ),
-                      ],
-                    );
+                        )
+                      : Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            //the arrow tip of the bubble
+                            Positioned(
+                              bottom: -12,
+                              left: 0,
+                              right: 0,
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Transform.scale(
+                                  scale: 2.0,
+                                  child: Icon(
+                                    Icons.arrow_drop_down,
+                                    color: widget.content.bubbleColor,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            _BubbleWidget(
+                              bubbleColor: widget.content.bubbleColor,
+                              borderRadius: widget.content.borderRadius,
+                              contentPadding: widget.content.contentPadding,
+                              content: widget.content.child ?? Container(),
+                            ),
+                          ],
+                        );
 
-              // Use AbsorbPointer when ignoring: it still participates in hit testing
-              // (so TapRegion knows taps are "inside"), but doesn't pass events to children.
-              // When NOT ignoring, just return the widget directly so children get taps.
-              if (widget.shouldIgnorePointer) {
-                return AbsorbPointer(
-                  key: const Key('bubble_label_absorb'),
-                  absorbing: true,
-                  child: bubbleStack,
-                );
-              } else {
-                return bubbleStack;
-              }
-            },
-          ).animate(effects: widget.effects),
+                  // Use AbsorbPointer when ignoring: it still participates in hit testing
+                  // (so TapRegion knows taps are "inside"), but doesn't pass events to children.
+                  // When NOT ignoring, just return the widget directly so children get taps.
+                  if (widget.shouldIgnorePointer) {
+                    return AbsorbPointer(
+                      key: const Key('bubble_label_absorb'),
+                      absorbing: true,
+                      child: bubbleStack,
+                    );
+                  } else {
+                    return bubbleStack;
+                  }
+                },
+              ).animate(
+                // Key on isActive so Animate restarts when transitioning from show
+                // (true) to dismiss (false) even though both phases share duration.
+                key: ValueKey(widget.isActive),
+                effects: widget.effects,
+              ),
         ),
       ),
     );
@@ -363,24 +368,26 @@ class _BorderedBubbleWidget extends StatelessWidget {
     final innerRadius = (borderRadius - borderWidth / 2).clamp(0.0, 100.0);
     return Material(
       color: Colors.transparent,
-      child: CustomPaint(
-        painter: _BubbleShapePainter(
-          fillColor: fillColor,
-          borderColor: borderColor,
-          borderWidth: borderWidth,
-          borderRadius: borderRadius,
-          tipWidth: _tipWidth,
-          tipHeight: _tipHeight,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: _tipHeight),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(innerRadius),
-            child: Padding(
-              padding:
-                  contentPadding ??
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: content,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _BubbleShapePainter(
+            fillColor: fillColor,
+            borderColor: borderColor,
+            borderWidth: borderWidth,
+            borderRadius: borderRadius,
+            tipWidth: _tipWidth,
+            tipHeight: _tipHeight,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: _tipHeight),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(innerRadius),
+              child: Padding(
+                padding:
+                    contentPadding ??
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: content,
+              ),
             ),
           ),
         ),
@@ -480,34 +487,43 @@ class _BackgroundOverlayWidget extends StatefulWidget {
 class _BackgroundOverlayWidgetState extends State<_BackgroundOverlayWidget> {
   @override
   Widget build(BuildContext context) {
+    final double opacity = widget.content?.backgroundOverlayLayerOpacity ?? 0;
+    final Duration duration =
+        widget.content?.animationDuration ?? const Duration(milliseconds: 200);
+    if (opacity <= 0) {
+      return const IgnorePointer(
+        key: Key('bubble_label_background_ignore'),
+        child: SizedBox.shrink(),
+      );
+    }
+
     return IgnorePointer(
       key: const Key('bubble_label_background_ignore'),
-      child:
-          Container(
-            color: Colors.black.withValues(
-              alpha: widget.content?.backgroundOverlayLayerOpacity ?? 0,
-            ),
-          ).animate(
-            effects: widget.isActive == null
-                ? []
-                : widget.isActive == true
-                ? [
-                    FadeEffect(
-                      duration: 0.3.sec,
-                      curve: Curves.easeInOut,
-                      begin: 0,
-                      end: 1,
-                    ),
-                  ]
-                : [
-                    FadeEffect(
-                      duration: 0.1.sec,
-                      curve: Curves.easeInOut,
-                      begin: 1,
-                      end: 0,
-                    ),
-                  ],
-          ),
+      child: Container(color: Colors.black.withValues(alpha: opacity)).animate(
+        // Key on isActive so Animate restarts when transitioning to dismiss
+        // even though show and dismiss share animationDuration.
+        key: ValueKey(widget.isActive),
+        // Keep the dimming layer in sync with the bubble animation.
+        effects: widget.isActive == null
+            ? []
+            : widget.isActive == true
+            ? [
+                FadeEffect(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  begin: 0,
+                  end: 1,
+                ),
+              ]
+            : [
+                FadeEffect(
+                  duration: duration,
+                  curve: Curves.easeInCubic,
+                  begin: 1,
+                  end: 0,
+                ),
+              ],
+      ),
     );
   }
 }
@@ -546,6 +562,9 @@ final _bubbleLabelOverlayRenderBoxController = RM.inject<RenderBox?>(
 
 /// Timer for the dismiss animation - can be cancelled if a new dismiss is called
 Timer? _dismissAnimationTimer;
+
+/// Pending completer for an in-flight animated dismiss, completed on cancel or finish.
+Completer<void>? _dismissCompleter;
 
 /// The group ID object used by the bubble's TapRegion.
 /// External widgets can wrap themselves with TapRegion using this groupId
@@ -636,11 +655,11 @@ class BubbleLabelContent {
   final Duration animationDuration;
 
   /// Curve used for the show animation.
-  /// Defaults to [Curves.easeIn].
+  /// Defaults to [Curves.easeOutCubic].
   final Curve showCurve;
 
   /// Curve used for the dismiss animation.
-  /// Defaults to [Curves.easeOutBack].
+  /// Defaults to [Curves.easeInCubic].
   final Curve dismissCurve;
 
   /// Horizontal offset in logical pixels to shift the bubble from its
@@ -677,8 +696,8 @@ class BubbleLabelContent {
     this.onTapInside,
     this.onTapOutside,
     this.animationDuration = const Duration(milliseconds: 200),
-    this.showCurve = Curves.easeIn,
-    this.dismissCurve = Curves.easeOutBack,
+    this.showCurve = Curves.easeOutCubic,
+    this.dismissCurve = Curves.easeInCubic,
     this.horizontalOffset = 0.0,
     this.showOnHoverAfter = const Duration(seconds: 1),
   }) : id = id ?? Xid().toString(),
@@ -704,8 +723,8 @@ class BubbleLabelContent {
     this.onTapInside,
     this.onTapOutside,
     this.animationDuration = const Duration(milliseconds: 200),
-    this.showCurve = Curves.easeIn,
-    this.dismissCurve = Curves.easeOutBack,
+    this.showCurve = Curves.easeOutCubic,
+    this.dismissCurve = Curves.easeInCubic,
     this.horizontalOffset = 0.0,
     this.showOnHoverAfter = const Duration(seconds: 1),
   }) : id = id ?? Xid().toString(),
@@ -868,34 +887,44 @@ class BubbleLabel {
     final content = controller.state;
     final duration =
         content?.animationDuration ?? const Duration(milliseconds: 200);
-    final showCurve = content?.showCurve ?? Curves.easeIn;
-    final dismissCurve = content?.dismissCurve ?? Curves.easeOutBack;
+    final showCurve = content?.showCurve ?? Curves.easeOutCubic;
+    final dismissCurve = content?.dismissCurve ?? Curves.easeInCubic;
 
     if (_bubbleLabelIsActiveAnimationController.state != null) {
       if (_bubbleLabelIsActiveAnimationController.state!) {
+        // Fade in while growing out of the tip and rising into place.
         effects = [
           FadeEffect(begin: 0, end: 1, duration: duration, curve: showCurve),
+          ScaleEffect(
+            begin: const Offset(0.9, 0.9),
+            end: const Offset(1, 1),
+            alignment: Alignment.bottomCenter,
+            duration: duration,
+            curve: showCurve,
+          ),
           MoveEffect(
-            begin: Offset(0, 5),
-            end: Offset(0, -1),
+            begin: const Offset(0, 6),
+            end: const Offset(0, -1),
             duration: duration,
             curve: showCurve,
           ),
         ];
       } else {
+        // Mirror of the show animation: fade out while shrinking toward
+        // the tip and sinking slightly. All effects run together so the
+        // bubble is fully transparent when the overlay entry is removed.
         effects = [
-          MoveEffect(
-            begin: Offset(0, -1),
-            end: Offset(0, 5),
+          FadeEffect(begin: 1, end: 0, duration: duration, curve: dismissCurve),
+          ScaleEffect(
+            begin: const Offset(1, 1),
+            end: const Offset(0.95, 0.95),
+            alignment: Alignment.bottomCenter,
             duration: duration,
             curve: dismissCurve,
           ),
-          FadeEffect(
-            begin: 1,
-            end: 0,
-            delay: Duration(
-              milliseconds: (duration.inMilliseconds * 0.5).round(),
-            ),
+          MoveEffect(
+            begin: const Offset(0, -1),
+            end: const Offset(0, 4),
             duration: duration,
             curve: dismissCurve,
           ),
@@ -974,6 +1003,7 @@ class BubbleLabel {
     if (BubbleLabel.isActive) {
       // When replacing an active bubble, honor the caller's animate flag.
       await BubbleLabel.dismiss(animate: animate);
+      if (!targetContext.mounted) return;
     }
 
     // Set the overlayRenderBox AFTER dismiss to avoid it being cleared
@@ -995,7 +1025,7 @@ class BubbleLabel {
     BubbleLabel.controller.update<BubbleLabelContent?>((state) => content);
 
     // Insert entries using the pre-resolved overlay
-    _insertOverlayEntries(content);
+    _insertOverlayEntries(content, context: targetContext);
   }
 
   //-------------------------------------------------------------//
@@ -1006,9 +1036,13 @@ class BubbleLabel {
   /// played. If `animate` is false the bubble is removed immediately
   /// (useful for testing or when you need an immediate dismissal).
   static Future<void> dismiss({bool animate = true}) async {
-    // Cancel any pending dismiss animation timer
+    // Cancel any pending dismiss animation timer and complete its future
     _dismissAnimationTimer?.cancel();
     _dismissAnimationTimer = null;
+    if (_dismissCompleter != null && !_dismissCompleter!.isCompleted) {
+      _dismissCompleter!.complete();
+    }
+    _dismissCompleter = null;
 
     if (animate) {
       // trigger the 'dismiss' animation
@@ -1016,13 +1050,14 @@ class BubbleLabel {
 
       // Use a Completer to allow awaiting the timer completion
       final completer = Completer<void>();
+      _dismissCompleter = completer;
 
-      // Use the content's animation duration + buffer for dismiss timer
+      // Use the content's animation duration + a small buffer so the
+      // entries are removed right after the exit animation completes.
       final content = controller.state;
-      final dismissDelay = Duration(
-        milliseconds: ((content?.animationDuration.inMilliseconds ?? 200) * 1.5)
-            .round(),
-      );
+      final dismissDelay =
+          (content?.animationDuration ?? const Duration(milliseconds: 200)) +
+          const Duration(milliseconds: 50);
 
       _dismissAnimationTimer = Timer(dismissDelay, () {
         _dismissAnimationTimer = null;
@@ -1030,8 +1065,14 @@ class BubbleLabel {
         _bubbleLabelOverlayRenderBoxController.state =
             null; // Clear overlay reference
         _removeOverlayEntries();
-        BubbleLabel.controller.refresh();
-        completer.complete();
+        BubbleLabel._animationController.state = null;
+        BubbleLabel.controller.state = null;
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+        if (identical(_dismissCompleter, completer)) {
+          _dismissCompleter = null;
+        }
       });
 
       return completer.future;
@@ -1042,7 +1083,7 @@ class BubbleLabel {
           null; // Clear overlay reference
       _removeOverlayEntries();
       BubbleLabel._animationController.state = null;
-      BubbleLabel.controller.refresh();
+      BubbleLabel.controller.state = null;
     }
   }
 
@@ -1109,7 +1150,10 @@ class BubbleLabel {
   }
 
   /// Inserts the background overlay and bubble entries into the Overlay.
-  static void _insertOverlayEntries(BubbleLabelContent content) {
+  static void _insertOverlayEntries(
+    BubbleLabelContent content, {
+    BuildContext? context,
+  }) {
     final layerSeq = ++_bubbleLabelLayerCounter;
     final backgroundLayerId = 'bubble_label_background_$layerSeq';
     final bubbleLayerId = 'bubble_label_bubble_$layerSeq';
@@ -1120,6 +1164,7 @@ class BubbleLabel {
       id: backgroundLayerId,
       activationOrder: OverlayActivationOrder.next(),
       stackLevel: PopOverlayStackLevels.overlay,
+      context: context,
       builder: () => OnBuilder(
         listenToMany: [
           BubbleLabel._animationController,
@@ -1136,6 +1181,7 @@ class BubbleLabel {
       id: bubbleLayerId,
       activationOrder: OverlayActivationOrder.next(),
       stackLevel: PopOverlayStackLevels.overlay,
+      context: context,
       builder: () => Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1154,6 +1200,7 @@ class BubbleLabel {
               return _BubbleBuildWidget(
                 content: BubbleLabel.controller.state!,
                 effects: BubbleLabel._getEffects(),
+                isActive: BubbleLabel._animationController.state,
                 shouldIgnorePointer:
                     BubbleLabel.controller.state!.shouldIgnorePointer,
                 overlayRenderBox: _bubbleLabelOverlayRenderBoxController.state,

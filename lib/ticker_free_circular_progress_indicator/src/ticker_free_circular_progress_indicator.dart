@@ -67,31 +67,45 @@ class _TickerFreeCircularProgressIndicatorState
   double _animationValue = 0.0;
   DateTime? _startTime;
   bool _delayExpired = false;
+  bool _tickerEnabled = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.value == null) {
-      _startAnimation();
-    }
     _startDelayTimer();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      if (_tickerEnabled && widget.value == null && !_delayExpired) {
+        _startAnimation();
+      } else if (!_tickerEnabled) {
+        _stopAnimation();
+      }
+    }
   }
 
   @override
   void didUpdateWidget(TickerFreeCircularProgressIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Start/stop animation based on value changes
-    if (widget.value == null && oldWidget.value != null) {
-      _startAnimation();
-    } else if (widget.value != null && oldWidget.value == null) {
-      _stopAnimation();
-    }
-
     // Handle delay changes
     if (widget.delay != oldWidget.delay ||
         widget.defaultWidgetAfterDelay != oldWidget.defaultWidgetAfterDelay) {
       _delayExpired = false;
       _startDelayTimer();
+    }
+
+    // Start/stop animation based on value and delay state
+    if (widget.value == null && !_delayExpired && _tickerEnabled) {
+      if (_animationTimer == null) {
+        _startAnimation();
+      }
+    } else {
+      _stopAnimation();
     }
   }
 
@@ -107,6 +121,7 @@ class _TickerFreeCircularProgressIndicatorState
     if (widget.delay != null && widget.defaultWidgetAfterDelay != null) {
       _delayTimer = Timer(widget.delay!, () {
         if (mounted) {
+          _stopAnimation();
           setState(() {
             _delayExpired = true;
           });
@@ -121,11 +136,13 @@ class _TickerFreeCircularProgressIndicatorState
   }
 
   void _startAnimation() {
+    if (!_tickerEnabled || _delayExpired) return;
     _startTime = DateTime.now();
     _animationTimer?.cancel();
     _animationTimer = Timer.periodic(const Duration(milliseconds: 16), (timer) {
-      if (!mounted) {
+      if (!mounted || !_tickerEnabled || _delayExpired) {
         timer.cancel();
+        _animationTimer = null;
         return;
       }
       setState(() {
@@ -172,18 +189,20 @@ class _TickerFreeCircularProgressIndicatorState
         child: SizedBox(
           width: effectiveSize,
           height: effectiveSize,
-          child: CustomPaint(
-            painter: _TickerFreeCircularProgressPainter(
-              backgroundColor: widget.backgroundColor,
-              valueColor: valueColor,
-              value: widget.value,
-              strokeWidth: widget.strokeWidth,
-              strokeAlign: widget.strokeAlign,
-              strokeCap: widget.strokeCap ?? StrokeCap.butt,
-              headValue: 0.0,
-              tailValue: 0.0,
-              offsetValue: 0.0,
-              rotationValue: 0.0,
+          child: RepaintBoundary(
+            child: CustomPaint(
+              painter: _TickerFreeCircularProgressPainter(
+                backgroundColor: widget.backgroundColor,
+                valueColor: valueColor,
+                value: widget.value,
+                strokeWidth: widget.strokeWidth,
+                strokeAlign: widget.strokeAlign,
+                strokeCap: widget.strokeCap ?? StrokeCap.butt,
+                headValue: 0.0,
+                tailValue: 0.0,
+                offsetValue: 0.0,
+                rotationValue: 0.0,
+              ),
             ),
           ),
         ),
@@ -200,18 +219,20 @@ class _TickerFreeCircularProgressIndicatorState
       child: SizedBox(
         width: effectiveSize,
         height: effectiveSize,
-        child: CustomPaint(
-          painter: _TickerFreeCircularProgressPainter(
-            backgroundColor: widget.backgroundColor,
-            valueColor: valueColor,
-            value: null,
-            strokeWidth: widget.strokeWidth,
-            strokeAlign: widget.strokeAlign,
-            strokeCap: widget.strokeCap ?? StrokeCap.square,
-            headValue: headValue,
-            tailValue: tailValue,
-            offsetValue: offsetValue,
-            rotationValue: rotationValue,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _TickerFreeCircularProgressPainter(
+              backgroundColor: widget.backgroundColor,
+              valueColor: valueColor,
+              value: null,
+              strokeWidth: widget.strokeWidth,
+              strokeAlign: widget.strokeAlign,
+              strokeCap: widget.strokeCap ?? StrokeCap.square,
+              headValue: headValue,
+              tailValue: tailValue,
+              offsetValue: offsetValue,
+              rotationValue: rotationValue,
+            ),
           ),
         ),
       ),

@@ -207,6 +207,8 @@ class KeystrokeListener extends StatefulWidget {
 class _KeystrokeListenerState extends State<KeystrokeListener> {
   FocusNode? _focusNode;
   bool _ownsFocusNode = false;
+  late Map<Type, Action<Intent>> _cachedActions;
+  late Map<ShortcutActivator, Intent> _cachedShortcuts;
 
   FocusNode get _effectiveFocusNode {
     assert(_focusNode != null, '_focusNode should never be null when building');
@@ -217,6 +219,8 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
   void initState() {
     super.initState();
     _configureFocusNode(widget.focusNode);
+    _cachedActions = _buildActions();
+    _cachedShortcuts = _buildShortcuts();
     _maybeRequestInitialFocus();
   }
 
@@ -226,6 +230,16 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
 
     if (oldWidget.focusNode != widget.focusNode) {
       _configureFocusNode(widget.focusNode);
+    }
+
+    if (oldWidget.actionHandlers != widget.actionHandlers ||
+        oldWidget.enableVisualDebug != widget.enableVisualDebug) {
+      _cachedActions = _buildActions();
+    }
+
+    if (oldWidget.includeDefaultShortcuts != widget.includeDefaultShortcuts ||
+        oldWidget.shortcuts != widget.shortcuts) {
+      _cachedShortcuts = _buildShortcuts();
     }
 
     if (widget.requestFocusOnInit && !oldWidget.requestFocusOnInit) {
@@ -243,9 +257,9 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
     }
 
     if (_focusNode != null) {
-      _focusNode!.onKeyEvent = null;
       _focusNode!.removeListener(_handleFocusChange);
       if (_ownsFocusNode) {
+        _focusNode!.onKeyEvent = null;
         _focusNode!.dispose();
       }
     }
@@ -316,24 +330,22 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
         return;
       }
       _effectiveFocusNode.requestFocus();
-      FocusScope.of(context).nextFocus(); // Equivalent to pressing TAB
     });
   }
 
   @override
   void dispose() {
     if (_focusNode != null) {
-      _focusNode!.onKeyEvent = null;
       _focusNode!.removeListener(_handleFocusChange);
       if (_ownsFocusNode) {
+        _focusNode!.onKeyEvent = null;
         _focusNode!.dispose();
       }
     }
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Map<Type, Action<Intent>> _buildActions() {
     final handlers = widget.actionHandlers;
 
     CallbackAction<T> action<T extends Intent>(String label) {
@@ -372,6 +384,9 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
       ToggleCommentIntent: action<ToggleCommentIntent>('ToggleComment'),
       HelpIntent: action<HelpIntent>('Help'),
       SpaceIntent: action<SpaceIntent>('Space'),
+      ZoomInIntent: action<ZoomInIntent>('ZoomIn'),
+      ZoomOutIntent: action<ZoomOutIntent>('ZoomOut'),
+      ResetZoomIntent: action<ResetZoomIntent>('ResetZoom'),
     };
 
     handlers?.forEach((intentType, callback) {
@@ -383,15 +398,27 @@ class _KeystrokeListenerState extends State<KeystrokeListener> {
       );
     });
 
-    final shortcuts = <ShortcutActivator, Intent>{
-      if (widget.includeDefaultShortcuts) ..._defaultShortcuts,
-      ...?widget.shortcuts,
-    };
+    return actions;
+  }
 
+  Map<ShortcutActivator, Intent> _buildShortcuts() {
+    if (widget.shortcuts == null || widget.shortcuts!.isEmpty) {
+      return widget.includeDefaultShortcuts
+          ? _defaultShortcuts
+          : const <ShortcutActivator, Intent>{};
+    }
+    return <ShortcutActivator, Intent>{
+      if (widget.includeDefaultShortcuts) ..._defaultShortcuts,
+      ...widget.shortcuts!,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Actions(
-      actions: actions,
+      actions: _cachedActions,
       child: Shortcuts(
-        shortcuts: shortcuts,
+        shortcuts: _cachedShortcuts,
         child: Focus(
           focusNode: _effectiveFocusNode,
           autofocus: widget.autoFocus,

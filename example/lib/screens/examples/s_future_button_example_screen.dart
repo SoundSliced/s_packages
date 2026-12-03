@@ -11,230 +11,318 @@ class SFutureButtonExampleScreen extends StatefulWidget {
 
 class _SFutureButtonExampleScreenState
     extends State<SFutureButtonExampleScreen> {
-  String _statusMessage = '';
+  bool _showLifecycleButton = true;
+  int _rapidTriggerCount = 0;
+  double _resetSeconds = 1.2;
+  final List<String> _log = <String>[];
 
-  Future<bool?> _simulateSuccess() async {
-    await Future.delayed(const Duration(seconds: 2));
-    return true;
-  }
-
-  Future<bool?> _simulateValidationError() async {
-    await Future.delayed(const Duration(seconds: 1));
-    return false;
-  }
-
-  Future<bool?> _simulateException() async {
-    await Future.delayed(const Duration(seconds: 1));
-    throw Exception('Network error occurred');
-  }
-
-  void _updateStatus(String message) {
+  void _addLog(String message) {
+    if (!mounted) return;
     setState(() {
-      _statusMessage = message;
-    });
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        setState(() {
-          _statusMessage = '';
-        });
+      _log.insert(0, message);
+      if (_log.length > 6) {
+        _log.removeLast();
       }
     });
   }
 
+  Future<bool?> _simulateSuccess() async {
+    await Future.delayed(const Duration(milliseconds: 1200));
+    return true;
+  }
+
+  Future<bool?> _simulateException() async {
+    await Future.delayed(const Duration(milliseconds: 900));
+    throw Exception('Server returned 503');
+  }
+
+  Future<bool?> _simulateSilentReset() async {
+    await Future.delayed(const Duration(milliseconds: 800));
+    // Returning null triggers internal controller.reset() silently.
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final customResetDuration =
+        Duration(milliseconds: (_resetSeconds * 1000).round());
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('S Future Button Example'),
+        title: const Text('SFutureButton Example'),
       ),
-      body: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Different button states and behaviors',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 32),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _SectionHeader(
+            title: 'Basic Uses',
+            subtitle: 'Async success & error states with automatic loading',
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(height: 12),
 
-              // Success Example
-              const Text(
-                'Success Operation',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Returns true after 2 seconds',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SFutureButton(
-                  onTap: _simulateSuccess,
-                  label: 'Submit',
-                  bgColor: Colors.blue.shade700,
-                  successDuration: const Duration(seconds: 3),
-                  onPostSuccess: () {
-                    _updateStatus('Operation completed successfully!');
-                  },
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Validation Error Example
-              const Text(
-                'Validation Failure',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Returns false to show validation error',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SFutureButton(
-                  onTap: _simulateValidationError,
-                  label: 'Validate Form',
-                  bgColor: Colors.orange.shade700,
-                  errorDuration: const Duration(seconds: 2),
-                  loadingWidget: const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  SFutureButton(
+                    onTap: _simulateSuccess,
+                    label: 'Async Success',
+                    width: 220,
+                    bgColor: Colors.blue.shade700,
+                    onPostSuccess: () => _addLog('Basic success completed'),
                   ),
-                  onPostError: (error) {
-                    _updateStatus('Validation failed: $error');
-                  },
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Exception Handling Example
-              const Text(
-                'Exception Handling',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Throws an exception to show error',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SFutureButton(
-                  onTap: _simulateException,
-                  label: 'Network Request',
-                  bgColor: Colors.red.shade700,
-                  onPostError: (error) {
-                    _updateStatus('Error: $error');
-                  },
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Custom Styled Button
-              const Text(
-                'Custom Styled',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Custom dimensions, border radius, and label typography',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SFutureButton(
-                  onTap: _simulateSuccess,
-                  label: 'Custom Style',
-                  height: 50,
-                  width: 200,
-                  borderRadius: 12,
-                  bgColor: Colors.green.shade600,
-                  isElevatedButton: true,
-                  labelStyle: const TextStyle(
-                    fontSize: 16,
-                    letterSpacing: 0.5,
+                  const SizedBox(height: 16),
+                  SFutureButton(
+                    onTap: _simulateException,
+                    label: 'Async Error',
+                    width: 220,
+                    bgColor: Colors.red.shade700,
+                    showErrorMessage: true,
+                    onPostError: (err) => _addLog('Error: $err'),
                   ),
-                  onPostSuccess: () {
-                    _updateStatus('Custom styled button pressed!');
-                  },
-                ),
+                ],
               ),
-              const SizedBox(height: 32),
+            ),
+          ),
 
-              // Icon Button
-              const Text(
-                'Icon Button',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Button with an icon, label, and custom completion visuals',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SFutureButton(
-                  onTap: _simulateSuccess,
-                  label: 'Upload',
-                  icon: Icon(
-                    Icons.cloud_upload,
-                    color: Theme.of(context).colorScheme.onSecondary,
-                    size: 24,
-                  ),
-                  height: 50,
-                  width: 160,
-                  borderRadius: 12,
-                  bgColor: Colors.purple.shade600,
-                  successColor: Colors.teal.shade600,
-                  successIcon: Icons.cloud_done,
-                  onPostSuccess: () {
-                    _updateStatus('Upload completed!');
-                  },
-                ),
-              ),
-              const SizedBox(height: 32),
+          const SizedBox(height: 24),
+          _SectionHeader(
+            title: 'Advanced Uses',
+            subtitle:
+                'Square button, showErrorMessage, reset/dispose lifecycle & custom reset duration',
+            color: theme.colorScheme.secondary,
+          ),
+          const SizedBox(height: 12),
 
-              // Status Message
-              if (_statusMessage.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.blue.shade200),
+          // Square button (width == height) + showErrorMessage: true
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Square Button (width == height)',
+                    style: theme.textTheme.titleMedium,
                   ),
-                  child: Row(
+                  const SizedBox(height: 4),
+                  Text(
+                    '56x56 square buttons with icon-only content and '
+                    'showErrorMessage: true.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      Icon(
-                        Icons.info_outline,
-                        color: Colors.blue.shade700,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _statusMessage,
-                          style: TextStyle(
-                            color: Colors.blue.shade900,
-                            fontSize: 14,
+                      Column(
+                        children: [
+                          SFutureButton(
+                            width: 56,
+                            height: 56,
+                            borderRadius: 14,
+                            bgColor: Colors.teal.shade600,
+                            successColor: Colors.green.shade600,
+                            icon: const Icon(
+                              Icons.cloud_upload,
+                              color: Colors.white,
+                            ),
+                            onTap: _simulateSuccess,
+                            onPostSuccess: () =>
+                                _addLog('Square upload succeeded'),
                           ),
-                        ),
+                          const SizedBox(height: 6),
+                          Text('Success', style: theme.textTheme.bodySmall),
+                        ],
+                      ),
+                      Column(
+                        children: [
+                          SFutureButton(
+                            width: 56,
+                            height: 56,
+                            borderRadius: 14,
+                            bgColor: Colors.deepOrange.shade600,
+                            showErrorMessage: true,
+                            icon: const Icon(
+                              Icons.bolt,
+                              color: Colors.white,
+                            ),
+                            onTap: _simulateException,
+                            onPostError: (e) => _addLog('Square error: $e'),
+                          ),
+                          const SizedBox(height: 6),
+                          Text('Error + Msg', style: theme.textTheme.bodySmall),
+                        ],
                       ),
                     ],
                   ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
-        ),
+          const SizedBox(height: 12),
+
+          // Rapid re-trigger, silent reset(), dispose() lifecycle & custom reset duration
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Lifecycle: Rapid Re-Trigger, Reset & Dispose',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Tap rapidly while loading (deduplicated), return null to '
+                    'trigger controller reset(), or unmount mid-flight to test '
+                    'safe dispose().',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Custom reset duration: ${_resetSeconds.toStringAsFixed(1)}s',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                  Slider(
+                    value: _resetSeconds,
+                    min: 0.4,
+                    max: 3.0,
+                    divisions: 13,
+                    onChanged: (v) => setState(() => _resetSeconds = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Mount Lifecycle Button'),
+                    subtitle: const Text(
+                      'Toggle off mid-request to exercise dispose()',
+                    ),
+                    value: _showLifecycleButton,
+                    onChanged: (v) {
+                      setState(() => _showLifecycleButton = v);
+                      _addLog(v ? 'Mounted button' : 'Disposed button');
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  if (_showLifecycleButton)
+                    Center(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          SFutureButton(
+                            width: 155,
+                            bgColor: Colors.indigo,
+                            successDuration: customResetDuration,
+                            errorDuration: customResetDuration,
+                            label: 'Run (#$_rapidTriggerCount)',
+                            onTap: () async {
+                              setState(() => _rapidTriggerCount++);
+                              _addLog(
+                                'Started run #$_rapidTriggerCount',
+                              );
+                              return _simulateSuccess();
+                            },
+                            onPostSuccess: () => _addLog(
+                              'Run #$_rapidTriggerCount done '
+                              '(${_resetSeconds.toStringAsFixed(1)}s reset)',
+                            ),
+                          ),
+                          SFutureButton(
+                            width: 145,
+                            bgColor: Colors.blueGrey.shade700,
+                            label: 'Silent Reset',
+                            onTap: () async {
+                              _addLog('Silent reset (returns null)...');
+                              final res = await _simulateSilentReset();
+                              _addLog('Controller reset() completed');
+                              return res;
+                            },
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Center(
+                      child: Text(
+                        'Button unmounted — safe dispose verified.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Event Log
+          Card(
+            color: theme.colorScheme.surfaceContainerHighest.withValues(
+              alpha: 0.5,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Activity Log', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 6),
+                  if (_log.isEmpty)
+                    Text(
+                      'Tap any button above to observe lifecycle events.',
+                      style: theme.textTheme.bodySmall,
+                    )
+                  else
+                    ..._log.map(
+                      (e) => Text(
+                        '• $e',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color color;
+
+  const _SectionHeader({
+    required this.title,
+    required this.subtitle,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

@@ -11,164 +11,264 @@ class SMaintenanceButtonExampleScreen extends StatefulWidget {
 
 class _SMaintenanceButtonExampleScreenState
     extends State<SMaintenanceButtonExampleScreen> {
-  bool _isOnMaintenance = false;
-  int _tapCount = 0;
+  bool _basicMaintenance = false;
+  bool _liveMaintenance = false;
+  int _toggleCount = 0;
 
-  void _handleTap() {
+  void _toggleBasic() {
     setState(() {
-      _isOnMaintenance = !_isOnMaintenance;
-      _tapCount++;
+      _basicMaintenance = !_basicMaintenance;
+      _toggleCount++;
     });
+  }
 
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isOnMaintenance
-              ? 'Maintenance mode activated!'
-              : 'Maintenance mode deactivated',
-        ),
-        duration: const Duration(seconds: 1),
-      ),
-    );
+  void _toggleLive() {
+    setState(() {
+      _liveMaintenance = !_liveMaintenance;
+      _toggleCount++;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('s_maintenance_button Example'),
+        title: const Text('SMaintenanceButton Example'),
         actions: [
-          // Example 1: In AppBar
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SMaintenanceButton(
-              isOnMaintenance: _isOnMaintenance,
-              onTap: _handleTap,
+              isOnMaintenance: _basicMaintenance,
+              onTap: _toggleBasic,
             ),
           ),
         ],
       ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                'Maintenance Mode Button',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'This widget is only visible in debug/profile mode.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 32),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _SectionHeader(
+            title: 'Basic Uses',
+            subtitle: 'Debug/profile-only maintenance toggle (also in AppBar)',
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(height: 12),
 
-              // Example 2: Scaled up for demo
-              const Text(
-                'Interactive Button (with confirmation):',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 16),
-              Transform.scale(
-                scale: 3.0,
-                child: SMaintenanceButton(
-                  isOnMaintenance: _isOnMaintenance,
-                  activeColor: Theme.of(context).colorScheme.error,
-                  nonActiveColor: Theme.of(context).colorScheme.primary,
-                  icon: const Icon(Icons.engineering),
-                  showConfirmation: true,
-                  confirmationMessage:
-                      'Are you sure you want to toggle maintenance mode?',
-                  onTap: _handleTap,
-                ),
-              ),
-              const SizedBox(height: 40),
-
-              // Status display
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _isOnMaintenance
-                      ? Colors.red.shade50
-                      : Colors.green.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: _isOnMaintenance ? Colors.red : Colors.green,
-                    width: 2,
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _isOnMaintenance
-                              ? Icons.warning_amber
-                              : Icons.check_circle,
-                          color: _isOnMaintenance ? Colors.red : Colors.green,
-                          size: 32,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          _isOnMaintenance ? 'MAINTENANCE MODE' : 'NORMAL MODE',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: _isOnMaintenance ? Colors.red : Colors.green,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Tap count: $_tapCount',
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Example 3: Different colors
-              const Text(
-                'Custom Colors:',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
                 children: [
+                  Text(
+                    'Tap the button below or in the AppBar to toggle maintenance mode.',
+                    style: theme.textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
                   Transform.scale(
-                    scale: 2.0,
+                    scale: 2.4,
                     child: SMaintenanceButton(
-                      isOnMaintenance: _isOnMaintenance,
-                      activeColor: Colors.orange,
-                      nonActiveColor: Colors.grey,
-                      onTap: null, // Read-only
+                      isOnMaintenance: _basicMaintenance,
+                      onTap: _toggleBasic,
                     ),
                   ),
-                  const SizedBox(width: 40),
-                  Transform.scale(
-                    scale: 2.0,
-                    child: SMaintenanceButton(
-                      isOnMaintenance: _isOnMaintenance,
-                      activeColor: Colors.purple,
-                      nonActiveColor: Colors.teal,
-                      onTap: null, // Read-only
+                  const SizedBox(height: 24),
+                  Chip(
+                    avatar: Icon(
+                      _basicMaintenance
+                          ? Icons.warning_amber
+                          : Icons.check_circle,
+                      color: _basicMaintenance ? Colors.red : Colors.green,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _basicMaintenance ? 'MAINTENANCE ON' : 'NORMAL MODE',
                     ),
                   ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
+
+          const SizedBox(height: 24),
+          _SectionHeader(
+            title: 'Advanced Uses',
+            subtitle:
+                'Smooth live Glow2 state switching, confirmation dialog & custom colors',
+            color: theme.colorScheme.secondary,
+          ),
+          const SizedBox(height: 12),
+
+          // Live isOnMaintenance state switching without Glow2 teardown
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Live isOnMaintenance Switching',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Toggle externally to observe smooth Glow2 transitions '
+                    'without widget teardown, or tap the button for confirmation.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('isOnMaintenance'),
+                    subtitle: Text(
+                      _liveMaintenance
+                          ? 'Active — pulsing Glow2 ripple'
+                          : 'Inactive — calm idle state',
+                    ),
+                    value: _liveMaintenance,
+                    onChanged: (v) => setState(() {
+                      _liveMaintenance = v;
+                      _toggleCount++;
+                    }),
+                  ),
+                  const SizedBox(height: 18),
+                  Center(
+                    child: Transform.scale(
+                      scale: 2.5,
+                      child: SMaintenanceButton(
+                        isOnMaintenance: _liveMaintenance,
+                        activeColor: theme.colorScheme.error,
+                        nonActiveColor: theme.colorScheme.primary,
+                        icon: const Icon(Icons.engineering, size: 18),
+                        showConfirmation: true,
+                        confirmationMessage:
+                            'Toggle live maintenance state now?',
+                        onTap: _toggleLive,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Center(
+                    child: Text(
+                      'Total state changes: $_toggleCount',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Custom active/inactive color pairs
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Custom Active / Inactive Colors',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'All variants stay in sync with the live switch above.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _ColorVariant(
+                        label: 'Amber / Slate',
+                        child: SMaintenanceButton(
+                          isOnMaintenance: _liveMaintenance,
+                          activeColor: Colors.amber.shade800,
+                          nonActiveColor: Colors.blueGrey,
+                          onTap: _toggleLive,
+                        ),
+                      ),
+                      _ColorVariant(
+                        label: 'Purple / Teal',
+                        child: SMaintenanceButton(
+                          isOnMaintenance: _liveMaintenance,
+                          activeColor: Colors.purple,
+                          nonActiveColor: Colors.teal,
+                          onTap: _toggleLive,
+                        ),
+                      ),
+                      _ColorVariant(
+                        label: 'Pink / Indigo',
+                        child: SMaintenanceButton(
+                          isOnMaintenance: _liveMaintenance,
+                          activeColor: Colors.pink,
+                          nonActiveColor: Colors.indigo,
+                          onTap: _toggleLive,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+class _ColorVariant extends StatelessWidget {
+  final String label;
+  final Widget child;
+
+  const _ColorVariant({required this.label, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Transform.scale(scale: 1.8, child: child),
+        const SizedBox(height: 16),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color color;
+
+  const _SectionHeader({
+    required this.title,
+    required this.subtitle,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

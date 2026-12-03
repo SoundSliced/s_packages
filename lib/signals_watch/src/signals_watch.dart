@@ -164,6 +164,7 @@ class SignalsWatch<T> extends StatefulWidget {
       created,
       _SignalMetadata<T>(
         initialValue: initialValue,
+        hasInitialValue: true,
         onInit: onInit,
         onValueUpdated: onValueUpdated,
         onAfterBuild: onAfterBuild,
@@ -344,6 +345,7 @@ class SignalsWatch<T> extends StatefulWidget {
 
 class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
   late T _currentValue;
+  bool _hasCurrentValue = false;
   T? _previousValue;
   bool _isFirstBuild = true;
   Object? _error;
@@ -492,6 +494,7 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
 
     try {
       _currentValue = _readValue();
+      _hasCurrentValue = true;
       _error = null;
       if (widget.debugPrint) {
         debugPrint(
@@ -508,6 +511,15 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
   @override
   void didUpdateWidget(covariant SignalsWatch<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.debounce != widget.debounce) {
+      _debounceTimer?.cancel();
+      _debounceTimer = null;
+    }
+    if (oldWidget.throttle != widget.throttle) {
+      _throttleTimer?.cancel();
+      _throttleTimer = null;
+    }
 
     final signalSourceChanged =
         oldWidget._signal != widget._signal ||
@@ -527,6 +539,12 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
       _cachedBuiltWidget = null;
       _isFirstBuild = true;
       _error = null;
+      try {
+        _currentValue = _readValue();
+        _hasCurrentValue = true;
+      } catch (e) {
+        _error = e;
+      }
     }
 
     if (signalSourceChanged || callbacksChanged) {
@@ -546,19 +564,21 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
     _clearOverrideTracking();
 
     // Call onDispose regardless of error state (user may want to cleanup)
-    try {
-      _callCallback(_effectiveOnDispose, _currentValue, null);
-      if (widget.debugPrint) {
-        debugPrint(
-          '[${widget.debugLabel ?? 'SignalsWatch'}] Dispose: $_currentValue',
-        );
-      }
-    } catch (e) {
-      // Silently catch dispose errors to prevent dispose exceptions
-      if (widget.debugPrint) {
-        debugPrint(
-          '[${widget.debugLabel ?? 'SignalsWatch'}] Dispose error: $e',
-        );
+    if (_hasCurrentValue) {
+      try {
+        _callCallback(_effectiveOnDispose, _currentValue, null);
+        if (widget.debugPrint) {
+          debugPrint(
+            '[${widget.debugLabel ?? 'SignalsWatch'}] Dispose: $_currentValue',
+          );
+        }
+      } catch (e) {
+        // Silently catch dispose errors to prevent dispose exceptions
+        if (widget.debugPrint) {
+          debugPrint(
+            '[${widget.debugLabel ?? 'SignalsWatch'}] Dispose error: $e',
+          );
+        }
       }
     }
 
@@ -566,6 +586,13 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
   }
 
   bool _handleValueChange(T newValue) {
+    if (!_hasCurrentValue) {
+      _currentValue = newValue;
+      _hasCurrentValue = true;
+      _previousValue = null;
+      return true;
+    }
+
     final oldValue = _currentValue;
 
     // Check if values are equal
@@ -657,19 +684,27 @@ class _SignalsWatchState<T> extends State<SignalsWatch<T>> {
 
           final shouldRebuildWidget = _handleValueChange(newValue);
 
-          if (_cachedBuiltWidget == null ||
+          final didRebuild =
+              _cachedBuiltWidget == null ||
               _isFirstBuild ||
-              shouldRebuildWidget) {
+              shouldRebuildWidget;
+          if (didRebuild) {
             _cachedBuiltWidget = widget.builder(newValue);
-          }
 
-          // Schedule onAfterBuild post-frame
-          if (_effectiveOnAfterBuild != null) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                _callCallback(_effectiveOnAfterBuild, newValue, _previousValue);
-              }
-            });
+            // Schedule onAfterBuild post-frame only when rebuilt,
+            // capturing previous value at build time.
+            if (_effectiveOnAfterBuild != null) {
+              final capturedPrevious = _previousValue;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  _callCallback(
+                    _effectiveOnAfterBuild,
+                    newValue,
+                    capturedPrevious,
+                  );
+                }
+              });
+            }
           }
 
           _isFirstBuild = false;

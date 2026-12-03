@@ -35,14 +35,21 @@ class _SettingsItemState extends State<SettingsItem> {
   double _expandedHeight = 0;
   final GlobalKey _contentKey = GlobalKey();
 
+  bool get _shouldMeasureExpanded =>
+      widget.parameters.isExpandeable &&
+      !widget.parameters.isSwitch &&
+      widget.parameters.expandedWidget != null;
+
   @override
   void initState() {
     super.initState();
     _internalState = widget.initialState;
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _calculateExpandedHeight();
-    });
+    if (_shouldMeasureExpanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _calculateExpandedHeight();
+      });
+    }
   }
 
   @override
@@ -51,9 +58,13 @@ class _SettingsItemState extends State<SettingsItem> {
 
     // Recalculate height if parameters changed
     if (widget.parameters != oldWidget.parameters) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _calculateExpandedHeight();
-      });
+      if (_shouldMeasureExpanded) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _calculateExpandedHeight();
+        });
+      } else {
+        _expandedHeight = 0;
+      }
     }
   }
 
@@ -61,13 +72,17 @@ class _SettingsItemState extends State<SettingsItem> {
   bool get _currentState => widget.isActive ?? _internalState;
 
   void _calculateExpandedHeight() {
+    if (!mounted || !_shouldMeasureExpanded) return;
     final context = _contentKey.currentContext;
     if (context?.mounted == true) {
       final renderObject = context!.findRenderObject();
-      if (renderObject is RenderBox && renderObject.hasSize && mounted) {
-        setState(() {
-          _expandedHeight = renderObject.size.height;
-        });
+      if (renderObject is RenderBox && renderObject.hasSize) {
+        final newHeight = renderObject.size.height;
+        if (newHeight != _expandedHeight) {
+          setState(() {
+            _expandedHeight = newHeight;
+          });
+        }
       }
     }
   }
@@ -98,14 +113,14 @@ class _SettingsItemState extends State<SettingsItem> {
 
     return Column(
       children: [
-        // Offstage widget for height measurement
-        Offstage(
-          child: Container(
-            key: _contentKey,
-            child:
-                widget.parameters.expandedWidget ?? const SizedBox(height: 80),
+        // Offstage widget for height measurement (only when expandable content exists)
+        if (_shouldMeasureExpanded)
+          Offstage(
+            child: Container(
+              key: _contentKey,
+              child: widget.parameters.expandedWidget,
+            ),
           ),
-        ),
 
         // Main expandable container
         Container(
@@ -265,14 +280,15 @@ class _SettingsItemState extends State<SettingsItem> {
       return widget.parameters.suffixWidget!;
     }
 
-    // Switch widget
+    // Switch widget (taps are handled by the wrapping SBounceable to avoid double onChange)
     if (widget.parameters.isSwitch) {
-      return SToggle(
-        size: 36,
-        onColor: colorScheme.primary,
-        offColor: colorScheme.outline.withValues(alpha: 0.3),
-        value: _currentState,
-        onChange: (value) => widget.onChange?.call(value),
+      return IgnorePointer(
+        child: SToggle(
+          size: 36,
+          onColor: colorScheme.primary,
+          offColor: colorScheme.outline.withValues(alpha: 0.3),
+          value: _currentState,
+        ),
       );
     }
 
@@ -376,6 +392,7 @@ class ExpandableParameters {
         other.isExpandeable == isExpandeable &&
         other.expandedWidget == expandedWidget &&
         other.suffixWidget == suffixWidget &&
+        other.onExpandedSectionToggle == onExpandedSectionToggle &&
         other.subtitle == subtitle &&
         other.description == description &&
         other.trailing == trailing;
@@ -390,6 +407,7 @@ class ExpandableParameters {
       isExpandeable,
       expandedWidget,
       suffixWidget,
+      onExpandedSectionToggle,
       subtitle,
       description,
       trailing,

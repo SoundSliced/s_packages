@@ -87,10 +87,9 @@ class SExpandableMenu extends StatefulWidget {
 class _SExpandableMenuState extends State<SExpandableMenu>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _expandAnimation;
+  late CurvedAnimation _expandAnimation;
 
   bool _isExpanded = false;
-  bool? _shouldReverseHandleAnimation;
   ExpandDirection _computedDirection = ExpandDirection.left;
 
   // Scroll controller for the item list.
@@ -165,6 +164,14 @@ class _SExpandableMenuState extends State<SExpandableMenu>
     if (widget.animationDuration != oldWidget.animationDuration) {
       _controller.duration = widget.animationDuration;
     }
+    if (widget.animationCurve != oldWidget.animationCurve) {
+      _expandAnimation.dispose();
+      _expandAnimation = CurvedAnimation(
+        parent: _controller,
+        curve: widget.animationCurve,
+        reverseCurve: widget.animationCurve.flipped,
+      );
+    }
     // If expand direction changes, update computed direction and collapse if expanded
     if (widget.expandDirection != oldWidget.expandDirection) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,6 +189,7 @@ class _SExpandableMenuState extends State<SExpandableMenu>
 
   @override
   void dispose() {
+    _expandAnimation.dispose();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -218,7 +226,15 @@ class _SExpandableMenuState extends State<SExpandableMenu>
     return AnimatedBuilder(
       animation: _expandAnimation,
       builder: (context, _) {
-        final double t = _expandAnimation.value;
+        // Overshooting curves (e.g. Curves.elasticOut, whose flipped reverse
+        // curve dips below 0) can yield negative progress values. That would
+        // shrink the pill below its collapsed size (RenderFlex overflow) or
+        // even produce negative sizes that violate BoxConstraints. Clamp the
+        // lower bound to 0 while still allowing overshoot > 1 so the bounce
+        // effect remains visible.
+        final double t = _expandAnimation.value < 0
+            ? 0.0
+            : _expandAnimation.value;
 
         if (_isHorizontal) {
           return _HorizontalExpandableMenu(
@@ -234,12 +250,8 @@ class _SExpandableMenuState extends State<SExpandableMenu>
             itemSize: _itemSize,
             isExpanded: _isExpanded,
             computedDirection: _computedDirection,
-            shouldReverseHandleAnimation: _shouldReverseHandleAnimation,
             scrollController: _scrollController,
             animationProgress: t,
-            onHamburgerStateAnimationCompleted: (_) {
-              setState(() => _shouldReverseHandleAnimation = null);
-            },
             onToggle: _toggle,
             onCollapse: _collapse,
           );
@@ -257,12 +269,8 @@ class _SExpandableMenuState extends State<SExpandableMenu>
             itemSize: _itemSize,
             isExpanded: _isExpanded,
             computedDirection: _computedDirection,
-            shouldReverseHandleAnimation: _shouldReverseHandleAnimation,
             scrollController: _scrollController,
             animationProgress: t,
-            onHamburgerStateAnimationCompleted: (_) {
-              setState(() => _shouldReverseHandleAnimation = null);
-            },
             onToggle: _toggle,
             onCollapse: _collapse,
           );
@@ -289,10 +297,8 @@ class _HorizontalExpandableMenu extends StatelessWidget {
   final double itemSize;
   final bool isExpanded;
   final ExpandDirection computedDirection;
-  final bool? shouldReverseHandleAnimation;
   final ScrollController scrollController;
   final double animationProgress;
-  final Function(bool?) onHamburgerStateAnimationCompleted;
   final VoidCallback onToggle;
   final VoidCallback onCollapse;
 
@@ -309,10 +315,8 @@ class _HorizontalExpandableMenu extends StatelessWidget {
     required this.itemSize,
     required this.isExpanded,
     required this.computedDirection,
-    this.shouldReverseHandleAnimation,
     required this.scrollController,
     required this.animationProgress,
-    required this.onHamburgerStateAnimationCompleted,
     required this.onToggle,
     required this.onCollapse,
   });
@@ -344,9 +348,6 @@ class _HorizontalExpandableMenu extends StatelessWidget {
             iconColor: iconColor,
             isExpanded: isExpanded,
             expandsRight: expandsRight,
-            shouldReverseHandleAnimation: shouldReverseHandleAnimation,
-            onHamburgerStateAnimationCompleted:
-                onHamburgerStateAnimationCompleted,
             onTap: onToggle,
           ),
 
@@ -395,10 +396,8 @@ class _VerticalExpandableMenu extends StatelessWidget {
   final double itemSize;
   final bool isExpanded;
   final ExpandDirection computedDirection;
-  final bool? shouldReverseHandleAnimation;
   final ScrollController scrollController;
   final double animationProgress;
-  final Function(bool?) onHamburgerStateAnimationCompleted;
   final VoidCallback onToggle;
   final VoidCallback onCollapse;
 
@@ -415,10 +414,8 @@ class _VerticalExpandableMenu extends StatelessWidget {
     required this.itemSize,
     required this.isExpanded,
     required this.computedDirection,
-    this.shouldReverseHandleAnimation,
     required this.scrollController,
     required this.animationProgress,
-    required this.onHamburgerStateAnimationCompleted,
     required this.onToggle,
     required this.onCollapse,
   });
@@ -479,9 +476,6 @@ class _VerticalExpandableMenu extends StatelessWidget {
             iconColor: iconColor,
             isExpanded: isExpanded,
             expandsDown: expandsDown,
-            shouldReverseHandleAnimation: shouldReverseHandleAnimation,
-            onHamburgerStateAnimationCompleted:
-                onHamburgerStateAnimationCompleted,
             onTap: onToggle,
           ),
         ],
@@ -497,8 +491,6 @@ class _ExpandableHandle extends StatelessWidget {
   final bool isExpanded;
   final bool? expandsRight;
   final bool? expandsDown;
-  final bool? shouldReverseHandleAnimation;
-  final Function(bool?) onHamburgerStateAnimationCompleted;
   final VoidCallback onTap;
 
   const _ExpandableHandle({
@@ -508,8 +500,6 @@ class _ExpandableHandle extends StatelessWidget {
     required this.isExpanded,
     this.expandsRight,
     this.expandsDown,
-    this.shouldReverseHandleAnimation,
-    required this.onHamburgerStateAnimationCompleted,
     required this.onTap,
   });
 
@@ -525,9 +515,6 @@ class _ExpandableHandle extends StatelessWidget {
         isExpanded: isExpanded,
         expandsRight: expandsRight,
         expandsDown: expandsDown,
-        shoulAutodReverseHamburgerAnimationWhenComplete:
-            shouldReverseHandleAnimation,
-        onHamburgerStateAnimationCompleted: onHamburgerStateAnimationCompleted,
         onTap: onTap,
       ),
     );
@@ -568,25 +555,22 @@ class _ExpandableItemList extends StatelessWidget {
     if (isHorizontal) {
       return SizedBox(
         height: innerHeight,
-        child: Directionality(
-          textDirection: Directionality.of(context),
-          child: RepaintBoundary(
-            child: ListView.builder(
-              controller: scrollController,
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: displayItems.length,
-              itemBuilder: (context, index) => _ExpandableMenuItem(
-                item: displayItems[index],
-                index: index,
-                itemSize: itemSize,
-                iconColor: iconColor,
-                itemContainerColor: itemContainerColor,
-                isHorizontal: isHorizontal,
-                animationProgress: animationProgress,
-              ),
+        child: RepaintBoundary(
+          child: ListView.builder(
+            controller: scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            itemCount: displayItems.length,
+            itemBuilder: (context, index) => _ExpandableMenuItem(
+              item: displayItems[index],
+              index: index,
+              itemSize: itemSize,
+              iconColor: iconColor,
+              itemContainerColor: itemContainerColor,
+              isHorizontal: isHorizontal,
+              animationProgress: animationProgress,
             ),
           ),
         ),
@@ -594,25 +578,22 @@ class _ExpandableItemList extends StatelessWidget {
     } else {
       return SizedBox(
         width: innerWidth,
-        child: Directionality(
-          textDirection: Directionality.of(context),
-          child: RepaintBoundary(
-            child: ListView.builder(
-              controller: scrollController,
-              scrollDirection: Axis.vertical,
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: displayItems.length,
-              itemBuilder: (context, index) => _ExpandableMenuItem(
-                item: displayItems[index],
-                index: index,
-                itemSize: itemSize,
-                iconColor: iconColor,
-                itemContainerColor: itemContainerColor,
-                isHorizontal: isHorizontal,
-                animationProgress: animationProgress,
-              ),
+        child: RepaintBoundary(
+          child: ListView.builder(
+            controller: scrollController,
+            scrollDirection: Axis.vertical,
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            itemCount: displayItems.length,
+            itemBuilder: (context, index) => _ExpandableMenuItem(
+              item: displayItems[index],
+              index: index,
+              itemSize: itemSize,
+              iconColor: iconColor,
+              itemContainerColor: itemContainerColor,
+              isHorizontal: isHorizontal,
+              animationProgress: animationProgress,
             ),
           ),
         ),

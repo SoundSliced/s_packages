@@ -11,7 +11,7 @@ class SContextMenuControllers {
 
   static double labelWidth(String text, TextStyle style) {
     final key =
-        '${style.fontSize ?? 14}_${style.fontWeight?.value ?? 400}_$text';
+        '${style.fontSize ?? 14}_${style.fontWeight?.value ?? 400}_${style.fontFamily ?? ''}_${style.letterSpacing ?? ''}_${style.fontStyle?.index ?? ''}_${style.height ?? ''}_$text';
     final cached = _labelWidthCache[key];
     if (cached != null) return cached;
     final painter = TextPainter(
@@ -20,6 +20,7 @@ class SContextMenuControllers {
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: double.infinity);
     final w = painter.width;
+    painter.dispose();
     if (_labelWidthCache.length >= _maxCacheSize) {
       _labelWidthCache.clear();
     }

@@ -17,7 +17,10 @@ extension PostFrameContext on BuildContext {
     int endOfFramePasses = 2,
   }) {
     return PostFrame.postFrame(
-      action,
+      () {
+        if (!mounted) return null;
+        return action();
+      },
       scrollControllers: scrollControllers,
       maxWaitFrames: maxWaitFrames,
       waitForEndOfFrame: waitForEndOfFrame,
@@ -131,6 +134,7 @@ class PostFramePredicates {
   /// Uses [ModalRoute.of] to check if the route is current.
   static PostFramePredicate routeActive(BuildContext context) {
     return () {
+      if (!context.mounted) return false;
       final route = ModalRoute.of(context);
       return route != null && route.isCurrent;
     };

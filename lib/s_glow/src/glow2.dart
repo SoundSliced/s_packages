@@ -80,7 +80,8 @@ class Glow2 extends StatefulWidget {
 
 class _Glow2State extends State<Glow2> {
   bool _isDelayComplete = false;
-  final _animationKey = 1.inject<int>();
+  int _animationKey = 1;
+  Timer? _startDelayTimer;
 
   @override
   void initState() {
@@ -91,45 +92,50 @@ class _Glow2State extends State<Glow2> {
   @override
   void didUpdateWidget(covariant Glow2 oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!mounted) {
-      return;
-    }
     // If animate state changes, handle the delay again
     if (widget.animate != oldWidget.animate) {
+      _startDelayTimer?.cancel();
+      _startDelayTimer = null;
       if (widget.animate) {
-        setState(() {
-          _isDelayComplete = false;
-          _animationKey.update<int>((s) => s + 1);
-        });
+        _isDelayComplete = false;
+        _animationKey++;
         _handleStartDelay();
       } else {
-        setState(() {
-          _isDelayComplete = false;
-        });
+        _isDelayComplete = false;
       }
     }
 
     // If duration or repeat changes, restart animation
     if (widget.duration != oldWidget.duration ||
         widget.repeat != oldWidget.repeat) {
-      if (!mounted) {
-        return;
-      }
-      _animationKey.update<int>((s) => s + 1);
+      _animationKey++;
     }
   }
 
-  void _handleStartDelay() async {
+  @override
+  void dispose() {
+    _startDelayTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleStartDelay() {
+    _startDelayTimer?.cancel();
+    _startDelayTimer = null;
+    if (!widget.animate) return;
+
     final startDelay = widget.startDelay;
-    if (startDelay != null) {
-      await Future.delayed(startDelay);
+    if (startDelay == null || startDelay <= Duration.zero) {
+      _isDelayComplete = true;
+      return;
     }
 
-    if (mounted && widget.animate) {
-      setState(() {
-        _isDelayComplete = true;
-      });
-    }
+    _startDelayTimer = Timer(startDelay, () {
+      if (mounted && widget.animate) {
+        setState(() {
+          _isDelayComplete = true;
+        });
+      }
+    });
   }
 
   @override
@@ -154,25 +160,26 @@ class _Glow2State extends State<Glow2> {
       );
     }
 
-    return _animationKey.builderData<int>(
-      (k) => _TheGlow2(
-        animationKey: k,
-        glowCount: widget.glowCount,
-        glowColor: widget.glowColor,
-        glowShape: widget.glowShape,
-        glowBorderRadius: widget.glowBorderRadius,
-        duration: widget.duration,
-        repeat: widget.repeat,
-        curve: widget.curve,
-        glowRadiusFactor: widget.glowRadiusFactor,
-        child: widget.child,
-        onEndCallback: () {
-          widget.onAnimationComplete?.call();
-          if (widget.repeat && mounted) {
-            _animationKey.update<int>((s) => s + 1);
-          }
-        },
-      ),
+    return _TheGlow2(
+      animationKey: _animationKey,
+      glowCount: widget.glowCount,
+      glowColor: widget.glowColor,
+      glowShape: widget.glowShape,
+      glowBorderRadius: widget.glowBorderRadius,
+      duration: widget.duration,
+      repeat: widget.repeat,
+      curve: widget.curve,
+      glowRadiusFactor: widget.glowRadiusFactor,
+      startInsetFactor: widget.startInsetFactor,
+      child: widget.child,
+      onEndCallback: () {
+        widget.onAnimationComplete?.call();
+        if (widget.repeat && mounted) {
+          setState(() {
+            _animationKey++;
+          });
+        }
+      },
     );
   }
 }
@@ -187,8 +194,9 @@ class _TheGlow2 extends StatelessWidget {
   final bool repeat;
   final Curve curve;
   final double glowRadiusFactor;
+  final double startInsetFactor;
   final Widget child;
-  final Function()? onEndCallback;
+  final VoidCallback? onEndCallback;
 
   const _TheGlow2({
     required this.animationKey,
@@ -200,6 +208,7 @@ class _TheGlow2 extends StatelessWidget {
     this.repeat = true,
     this.curve = Curves.fastOutSlowIn,
     this.glowRadiusFactor = 0.3,
+    this.startInsetFactor = 0.1,
     required this.child,
     this.onEndCallback,
   });
@@ -211,7 +220,7 @@ class _TheGlow2 extends StatelessWidget {
       tween: Tween<double>(begin: 0.1, end: 1.0),
       duration: duration,
       curve: curve,
-      onEnd: repeat ? onEndCallback : null,
+      onEnd: onEndCallback,
       builder: (context, progress, child) {
         return RepaintBoundary(
           child: CustomPaint(
@@ -225,11 +234,7 @@ class _TheGlow2 extends StatelessWidget {
                 borderRadius: glowBorderRadius,
               ),
               glowRadiusFactor: glowRadiusFactor,
-              startInsetFactor:
-                  (context
-                      .findAncestorWidgetOfExactType<Glow2>()
-                      ?.startInsetFactor) ??
-                  0.1,
+              startInsetFactor: startInsetFactor,
             ),
             child: child,
           ),
@@ -266,7 +271,7 @@ class _Glow2Painter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final glowColor = glowDecoration.color!;
-    final opacity = _opacityTween.transform(progress);
+    final opacity = _opacityTween.transform(progress).clamp(0.0, 1.0);
 
     final paint = Paint()
       ..color = glowColor.withValues(alpha: opacity)
@@ -292,9 +297,10 @@ class _Glow2Painter extends CustomPainter {
       if (glowDecoration.shape == BoxShape.circle) {
         // For circles: expansion distance is a percentage of the radius.
         final double maxRadiusExpansion = glowRadius * glowRadiusFactor;
-        final double currentRadius =
-            baseRadius +
-            (maxRadiusExpansion * (i / glowCount)) * currentProgress;
+        final double currentRadius = math.max(
+          0.0,
+          baseRadius + (maxRadiusExpansion * (i / glowCount)) * currentProgress,
+        );
         // Keep the center aligned to the child, but start from an inset radius.
         currentRect = Rect.fromCircle(
           center: size.center(Offset.zero),
@@ -324,8 +330,9 @@ class _Glow2Painter extends CustomPainter {
         );
       }
 
+      _glowPath.reset();
       _addGlowPath(currentRect);
-      canvas.drawPath(Path.from(_glowPath), paint);
+      canvas.drawPath(_glowPath, paint);
     }
   }
 
@@ -342,6 +349,7 @@ class _Glow2Painter extends CustomPainter {
         curve != oldDelegate.curve ||
         glowCount != oldDelegate.glowCount ||
         glowDecoration != oldDelegate.glowDecoration ||
-        glowRadiusFactor != oldDelegate.glowRadiusFactor;
+        glowRadiusFactor != oldDelegate.glowRadiusFactor ||
+        startInsetFactor != oldDelegate.startInsetFactor;
   }
 }

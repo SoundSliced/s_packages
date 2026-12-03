@@ -148,22 +148,26 @@ class _ShakerState extends State<Shaker> {
 
   @override
   Widget build(BuildContext context) {
-    return widget.child.animate(
-      effects: _shouldShake
-          ? [
-              ShakeEffect(
-                duration: widget.duration ?? const Duration(milliseconds: 1500),
-                curve: widget.curve ?? Curves.easeInOut,
-                hz: widget.hz ?? 4,
-                rotation: widget.rotation ?? -0.03,
-                offset: widget.offset ?? const Offset(0.2, 0.5),
-              ),
-            ]
-          : null,
-      onComplete: (controller) {
-        widget.controller?.stop();
-        widget.onComplete?.call();
-      },
+    if (!_shouldShake) {
+      return widget.child;
+    }
+
+    return RepaintBoundary(
+      child: widget.child.animate(
+        effects: [
+          ShakeEffect(
+            duration: widget.duration ?? const Duration(milliseconds: 1500),
+            curve: widget.curve ?? Curves.easeInOut,
+            hz: widget.hz ?? 4,
+            rotation: widget.rotation ?? -0.03,
+            offset: widget.offset ?? const Offset(0.2, 0.5),
+          ),
+        ],
+        onComplete: (controller) {
+          widget.controller?.stop();
+          widget.onComplete?.call();
+        },
+      ),
     );
   }
 }

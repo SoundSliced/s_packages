@@ -1,5 +1,3 @@
-import 'package:assorted_layout_widgets/assorted_layout_widgets.dart';
-import 'package:pausable_timer/pausable_timer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:s_packages/s_packages.dart';
 
@@ -258,12 +256,20 @@ class _SSideBarState extends State<SSideBar> {
   }
 
   @override
-  void didUpdateWidget(oldWidget) {
+  void didUpdateWidget(covariant SSideBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Compare oldWidget to widget and respond to changes
-    minimize = widget.isMinimized;
-    selectedItemIndex = _safeIndex(widget.preSelectedItemIndex);
-    shouldTapItems = widget.shouldTapItems;
+    // Only sync controlled properties when they actually changed on the widget
+    if (widget.isMinimized != oldWidget.isMinimized) {
+      minimize = widget.isMinimized;
+    }
+    if (widget.preSelectedItemIndex != oldWidget.preSelectedItemIndex) {
+      selectedItemIndex = _safeIndex(widget.preSelectedItemIndex);
+    } else if (selectedItemIndex >= widget.sidebarItems.length) {
+      selectedItemIndex = _safeIndex(selectedItemIndex);
+    }
+    if (widget.shouldTapItems != oldWidget.shouldTapItems) {
+      shouldTapItems = widget.shouldTapItems;
+    }
   }
 
   @override
@@ -391,7 +397,10 @@ class _SSideBarState extends State<SSideBar> {
               // Logo
               if (widget.logo != null)
                 Align(
-                  child: Padding(padding: Pad(top: 20), child: widget.logo),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 20),
+                    child: widget.logo,
+                  ),
                 ),
 
               // Header
@@ -409,7 +418,9 @@ class _SSideBarState extends State<SSideBar> {
                     physics: const BouncingScrollPhysics(),
                     slivers: [
                       SliverPadding(
-                        padding: minimize ? Pad.zero : Pad(left: 20, right: 20),
+                        padding: minimize
+                            ? EdgeInsets.zero
+                            : const EdgeInsets.symmetric(horizontal: 20),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate((
                             context,
@@ -421,8 +432,10 @@ class _SSideBarState extends State<SSideBar> {
                                 Padding(
                                   padding:
                                       index == widget.sidebarItems.length - 1
-                                      ? Pad(top: widget.compactMode ? 14 : 20)
-                                      : Pad.zero,
+                                      ? EdgeInsets.only(
+                                          top: widget.compactMode ? 14 : 20,
+                                        )
+                                      : EdgeInsets.zero,
                                   child: _SideBarItemWidget(
                                     identifier: item.identifier,
                                     itemIndex: index,
@@ -576,7 +589,7 @@ class _SSideBarState extends State<SSideBar> {
         SideBarController.setMinimizedState(minimize);
         widget.minimizeButtonOnTap?.call(minimize);
       }),
-      child: Box(
+      child: SizedBox(
         width: !minimize ? widget.sideBarWidth : widget.sideBarSmallWidth,
         child: AnimatedAlign(
           duration: 0.5.sec,
@@ -930,87 +943,91 @@ class _SideBarItemWidgetState extends State<_SideBarItemWidget> {
                   ),
                 ),
             ],
-            Box(
+            SizedBox(
               height: widget.height,
-              alignment: widget.minimize
-                  ? Alignment.center
-                  : Alignment.centerLeft,
-              child: AnimatedPadding(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-                padding:
-                    widget.itemPadding ??
-                    EdgeInsets.only(
-                      left:
-                          (widget.minimize ? 0 : widget.itemHorizontalPadding) +
-                          leftShift,
-                    ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const NeverScrollableScrollPhysics(),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          AnimatedScale(
-                            scale: _isHovered ? 1.08 : 1.0,
-                            duration: const Duration(milliseconds: 200),
-                            child: Icon(
-                              widget.icon,
-                              color: isSelected
-                                  ? widget.selectedIconColor
-                                  : widget.unselectedIconColor,
-                            ),
-                          ),
-                          if (widget.badgeText != null && widget.minimize)
-                            Positioned(
-                              right: -8,
-                              top: -8,
-                              child: _badgeChip(
-                                badgeText: widget.badgeText!,
-                                badgeColor: effectiveBadgeColor,
-                                badgeTextStyle: widget.badgeTextStyle,
+              child: Align(
+                alignment: widget.minimize
+                    ? Alignment.center
+                    : Alignment.centerLeft,
+                child: AnimatedPadding(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  padding:
+                      widget.itemPadding ??
+                      EdgeInsets.only(
+                        left:
+                            (widget.minimize
+                                ? 0
+                                : widget.itemHorizontalPadding) +
+                            leftShift,
+                      ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const NeverScrollableScrollPhysics(),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            AnimatedScale(
+                              scale: _isHovered ? 1.08 : 1.0,
+                              duration: const Duration(milliseconds: 200),
+                              child: Icon(
+                                widget.icon,
+                                color: isSelected
+                                    ? widget.selectedIconColor
+                                    : widget.unselectedIconColor,
                               ),
                             ),
-                        ],
-                      ),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        switchInCurve: Curves.easeOut,
-                        switchOutCurve: Curves.easeIn,
-                        child: widget.minimize
-                            ? const SizedBox.shrink(key: ValueKey("min"))
-                            : Padding(
-                                key: const ValueKey("text"),
-                                padding: EdgeInsets.only(
-                                  left: widget.itemIconTextSpacing,
+                            if (widget.badgeText != null && widget.minimize)
+                              Positioned(
+                                right: -8,
+                                top: -8,
+                                child: _badgeChip(
+                                  badgeText: widget.badgeText!,
+                                  badgeColor: effectiveBadgeColor,
+                                  badgeTextStyle: widget.badgeTextStyle,
                                 ),
-                                child: Text(
-                                  widget.text,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: widget.textStyle.copyWith(
-                                    color: isSelected
-                                        ? widget.selectedTextColor
-                                        : widget.unSelectedTextColor,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w600
-                                        : FontWeight.normal,
+                              ),
+                          ],
+                        ),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          switchInCurve: Curves.easeOut,
+                          switchOutCurve: Curves.easeIn,
+                          child: widget.minimize
+                              ? const SizedBox.shrink(key: ValueKey("min"))
+                              : Padding(
+                                  key: const ValueKey("text"),
+                                  padding: EdgeInsets.only(
+                                    left: widget.itemIconTextSpacing,
+                                  ),
+                                  child: Text(
+                                    widget.text,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: widget.textStyle.copyWith(
+                                      color: isSelected
+                                          ? widget.selectedTextColor
+                                          : widget.unSelectedTextColor,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                    ),
                                   ),
                                 ),
-                              ),
-                      ),
-                      if (widget.badgeText != null && !widget.minimize)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 8.0),
-                          child: _badgeChip(
-                            badgeText: widget.badgeText!,
-                            badgeColor: effectiveBadgeColor,
-                            badgeTextStyle: widget.badgeTextStyle,
-                          ),
                         ),
-                    ],
+                        if (widget.badgeText != null && !widget.minimize)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8.0),
+                            child: _badgeChip(
+                              badgeText: widget.badgeText!,
+                              badgeColor: effectiveBadgeColor,
+                              badgeTextStyle: widget.badgeTextStyle,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1252,8 +1269,6 @@ class SideBarController {
   bool isActive = false;
   bool isMinimized = false;
 
-  PausableTimer? timer;
-
   /// Check if the sidebar is active or minimized
   static bool isSideBarActive() => _sideBarController.state.isActive;
 
@@ -1328,7 +1343,12 @@ class SideBarController {
         alignment: alignment ?? Alignment.centerLeft,
         shouldBlurBackground: shouldBlurDismissBarrier,
         initState: initState,
-        onDismissed: onDismissed,
+        onDismissed: () {
+          _sideBarController.update<SideBarController>(
+            (newState) => newState.isActive = false,
+          );
+          onDismissed?.call();
+        },
       ),
     );
   }
@@ -1341,7 +1361,9 @@ class SideBarController {
   /// The [shouldCallToDismissPopOverlay] parameter is kept for compatibility
   /// but is always true in the current implementation.
   static void deactivateSideBar({bool shouldCallToDismissPopOverlay = true}) {
-    _sideBarController.refresh();
+    _sideBarController.update<SideBarController>(
+      (newState) => newState.isActive = false,
+    );
     PopOverlay.dismissPop('activate_sidebar');
   }
 

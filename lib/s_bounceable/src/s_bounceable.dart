@@ -68,6 +68,25 @@ class _SBounceableState extends State<SBounceable> {
 
   bool get _hasTap => widget.onTap != null;
   bool get _hasDoubleTap => widget.onDoubleTap != null;
+  bool get _hasAnyCallback =>
+      widget.onTap != null ||
+      widget.onDoubleTap != null ||
+      widget.onLongPress != null;
+
+  @override
+  void didUpdateWidget(covariant SBounceable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isBounceEnabled && _scale != 1.0) {
+      _scale = 1.0;
+    }
+    if (widget.onLongPress == null && oldWidget.onLongPress != null) {
+      _longPressTimer?.cancel();
+      _longPressTimer = null;
+    }
+    if (widget.onDoubleTap == null && oldWidget.onDoubleTap != null) {
+      _cancelPendingSingleTap();
+    }
+  }
 
   void _onPointerDown(PointerDownEvent event) {
     if (!mounted) return;
@@ -84,7 +103,7 @@ class _SBounceableState extends State<SBounceable> {
     _tapCanceledByMove = false;
     _longPressFired = false;
 
-    if (widget.isBounceEnabled) {
+    if (widget.isBounceEnabled && _hasAnyCallback) {
       setState(() {
         _scale = _scaleFactor;
       });
@@ -121,7 +140,7 @@ class _SBounceableState extends State<SBounceable> {
     if (!mounted) return;
     if (event.pointer != _activePointer) return;
 
-    if (widget.isBounceEnabled) {
+    if (_scale != 1.0) {
       setState(() {
         _scale = 1.0;
       });
@@ -142,7 +161,7 @@ class _SBounceableState extends State<SBounceable> {
     if (!mounted) return;
     if (event.pointer != _activePointer) return;
 
-    if (widget.isBounceEnabled) {
+    if (_scale != 1.0) {
       setState(() {
         _scale = 1.0;
       });
@@ -197,7 +216,7 @@ class _SBounceableState extends State<SBounceable> {
     _pendingSingleTapTimer = Timer(
       kDoubleTapTimeout + const Duration(milliseconds: 1),
       () {
-        if (!_pendingSingleTap) return;
+        if (!mounted || !_pendingSingleTap) return;
 
         _pendingSingleTap = false;
         final pendingCallback = _pendingSingleTapCallback;

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../src/web_renderer_advisor.dart';
+
 typedef InterleavedLayerBuilder = Widget Function();
 
 /// Immutable description of a single interleaved overlay layer.
@@ -391,6 +393,7 @@ class OverlayInterleaveManager {
   /// Ensure the interleaved overlay target overlay is resolved.
   static void ensureInstalled({BuildContext? context}) {
     if (!enabled) return;
+    SPackagesWebRenderer.debugAdviseSkwasm();
     if (_overlayState != null && !_overlayState!.mounted) {
       _resetOverlayState();
     }

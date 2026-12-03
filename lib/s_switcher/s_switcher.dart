@@ -6,7 +6,7 @@ import '../s_disabled/s_disabled.dart';
 /// A widget that displays a value with decrement (-) and increment (+) buttons.
 /// It is composed of a prefix widget (title or custom prefix),
 /// a value widget (text or custom value widget), and a suffix widget (suffix text or custom suffix).
-class SSwitcher extends StatefulWidget {
+class SSwitcher extends StatelessWidget {
   /// Optional title displayed on the left.
   final String? title;
   final TextStyle? titleStyle;
@@ -93,140 +93,108 @@ class SSwitcher extends StatefulWidget {
   });
 
   @override
-  State<SSwitcher> createState() => _SSwitcherState();
-}
-
-class _SSwitcherState extends State<SSwitcher> {
-  late String _currentValue;
-
-  @override
-  void initState() {
-    super.initState();
-    _currentValue = widget.value;
-  }
-
-  @override
-  void didUpdateWidget(covariant SSwitcher oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      _currentValue = widget.value;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     // Default decorations if none provided
     final defaultContainerDecoration = BoxDecoration(
-      color: Colors.black.withValues(alpha: 0.03),
+      color: scheme.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
+      border: Border.all(color: scheme.outlineVariant),
     );
 
     final defaultValueDecoration = BoxDecoration(
-      color: Colors.white,
+      color: scheme.surface,
       borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
+      border: Border.all(color: scheme.outlineVariant),
     );
 
     final defaultTitleStyle = TextStyle(
       fontSize: 11,
       fontWeight: FontWeight.w700,
       letterSpacing: 0.3,
-      color: Colors.black87,
+      color: scheme.onSurface,
     );
 
     final defaultValueStyle = TextStyle(
       fontWeight: FontWeight.w700,
       fontSize: 11,
-      color: Colors.black87,
+      color: scheme.onSurface,
     );
 
     final defaultSuffixStyle = TextStyle(
       fontSize: 11,
       fontWeight: FontWeight.w700,
-      color: Colors.black.withValues(alpha: 0.6),
+      color: scheme.onSurfaceVariant,
     );
 
     Widget prefixWidget = const SizedBox.shrink();
-    if (widget.customPrefix != null) {
-      prefixWidget = widget.customPrefix!;
-    } else if (widget.title != null) {
+    if (customPrefix != null) {
+      prefixWidget = customPrefix!;
+    } else if (title != null) {
       final titleText = Text(
-        widget.title!,
-        style: widget.titleStyle ?? defaultTitleStyle,
+        title!,
+        style: titleStyle ?? defaultTitleStyle,
         overflow: TextOverflow.ellipsis,
         softWrap: false,
       );
-      prefixWidget = widget.titleTooltip != null
-          ? Tooltip(message: widget.titleTooltip!, child: titleText)
+      prefixWidget = titleTooltip != null
+          ? Tooltip(message: titleTooltip!, child: titleText)
           : titleText;
     }
 
     Widget suffixWidget = const SizedBox.shrink();
-    if (widget.customSuffix != null) {
-      suffixWidget = widget.customSuffix!;
-    } else if (widget.suffixText != null) {
+    if (customSuffix != null) {
+      suffixWidget = customSuffix!;
+    } else if (suffixText != null) {
       suffixWidget = Padding(
         padding: const EdgeInsets.only(left: 10),
-        child: Text(
-          widget.suffixText!,
-          style: widget.suffixTextStyle ?? defaultSuffixStyle,
-        ),
+        child: Text(suffixText!, style: suffixTextStyle ?? defaultSuffixStyle),
       );
     }
 
     return Container(
-      padding: widget.containerPadding,
-      decoration: widget.containerDecoration ?? defaultContainerDecoration,
+      padding: containerPadding,
+      decoration: containerDecoration ?? defaultContainerDecoration,
       child: Row(
         children: [
-          if (widget.customPrefix != null || widget.title != null)
+          if (customPrefix != null || title != null)
             Flexible(child: prefixWidget)
           else
             prefixWidget,
-          if (widget.customPrefix != null || widget.title != null)
-            const SizedBox(width: 4),
+          if (customPrefix != null || title != null) const SizedBox(width: 4),
           SDisabled(
-            isDisabled: !widget.enableDecrement,
+            isDisabled: !enableDecrement,
             opacityWhenDisabled: 0.4,
             child: SBounceable(
               scaleFactor: 0.99,
-              onTap: widget.enableDecrement ? widget.onDecrement : null,
-              child: Icon(
-                widget.decrementIcon,
-                size: widget.iconSize,
-                color: widget.iconColor,
-              ),
+              onTap: enableDecrement ? onDecrement : null,
+              child: Icon(decrementIcon, size: iconSize, color: iconColor),
             ),
           ),
           Flexible(
             child: Container(
-              margin: widget.valueContainerMargin,
-              padding: widget.valueContainerPadding,
-              decoration:
-                  widget.valueContainerDecoration ?? defaultValueDecoration,
+              constraints: BoxConstraints(minWidth: valueMinWidth),
+              margin: valueContainerMargin,
+              padding: valueContainerPadding,
+              decoration: valueContainerDecoration ?? defaultValueDecoration,
               alignment: Alignment.center,
               child: Text(
-                _currentValue,
-                style: widget.valueTextStyle ?? defaultValueStyle,
+                value,
+                style: valueTextStyle ?? defaultValueStyle,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
           SDisabled(
-            isDisabled: !widget.enableIncrement,
+            isDisabled: !enableIncrement,
             opacityWhenDisabled: 0.4,
             child: SBounceable(
               scaleFactor: 0.99,
-              onTap: widget.enableIncrement ? widget.onIncrement : null,
-              child: Icon(
-                widget.incrementIcon,
-                size: widget.iconSize,
-                color: widget.iconColor,
-              ),
+              onTap: enableIncrement ? onIncrement : null,
+              child: Icon(incrementIcon, size: iconSize, color: iconColor),
             ),
           ),
-          if (widget.suffixText != null || widget.customSuffix != null)
+          if (suffixText != null || customSuffix != null)
             Flexible(child: suffixWidget)
           else
             suffixWidget,

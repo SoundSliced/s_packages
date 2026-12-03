@@ -89,7 +89,9 @@ class PostFrame {
         // Execute user callback once; Future.sync preserves sync errors.
         if (!completer.isCompleted) {
           await Future.sync(action);
-          completer.complete();
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
         }
       } catch (error, stackTrace) {
         // Propagate errors to the returned future for testability and chaining.
@@ -223,16 +225,18 @@ class PostFrame {
             endOfFramePassesWaited++;
             totalFramesWaited++;
             if (task.isCanceled) {
-              completer.complete(
-                PostFrameResult<T>(
-                  canceled: true,
-                  value: null,
-                  endOfFramePassesWaited: endOfFramePassesWaited,
-                  scrollMetricWaitFrames: scrollMetricWaitFrames,
-                  totalFramesWaited: totalFramesWaited,
-                  controllers: controllers,
-                ),
-              );
+              if (!completer.isCompleted) {
+                completer.complete(
+                  PostFrameResult<T>(
+                    canceled: true,
+                    value: null,
+                    endOfFramePassesWaited: endOfFramePassesWaited,
+                    scrollMetricWaitFrames: scrollMetricWaitFrames,
+                    totalFramesWaited: totalFramesWaited,
+                    controllers: controllers,
+                  ),
+                );
+              }
               return;
             }
           }
@@ -246,16 +250,18 @@ class PostFrame {
               scrollMetricWaitFrames++;
               totalFramesWaited++;
               if (task.isCanceled) {
-                completer.complete(
-                  PostFrameResult<T>(
-                    canceled: true,
-                    value: null,
-                    endOfFramePassesWaited: endOfFramePassesWaited,
-                    scrollMetricWaitFrames: scrollMetricWaitFrames,
-                    totalFramesWaited: totalFramesWaited,
-                    controllers: controllers,
-                  ),
-                );
+                if (!completer.isCompleted) {
+                  completer.complete(
+                    PostFrameResult<T>(
+                      canceled: true,
+                      value: null,
+                      endOfFramePassesWaited: endOfFramePassesWaited,
+                      scrollMetricWaitFrames: scrollMetricWaitFrames,
+                      totalFramesWaited: totalFramesWaited,
+                      controllers: controllers,
+                    ),
+                  );
+                }
                 return;
               }
             }
@@ -269,16 +275,18 @@ class PostFrame {
               scrollMetricWaitFrames++;
               totalFramesWaited++;
               if (task.isCanceled) {
-                completer.complete(
-                  PostFrameResult<T>(
-                    canceled: true,
-                    value: null,
-                    endOfFramePassesWaited: endOfFramePassesWaited,
-                    scrollMetricWaitFrames: scrollMetricWaitFrames,
-                    totalFramesWaited: totalFramesWaited,
-                    controllers: controllers,
-                  ),
-                );
+                if (!completer.isCompleted) {
+                  completer.complete(
+                    PostFrameResult<T>(
+                      canceled: true,
+                      value: null,
+                      endOfFramePassesWaited: endOfFramePassesWaited,
+                      scrollMetricWaitFrames: scrollMetricWaitFrames,
+                      totalFramesWaited: totalFramesWaited,
+                      controllers: controllers,
+                    ),
+                  );
+                }
                 return;
               }
               if (!controller.hasClients) break;
@@ -472,7 +480,8 @@ class PostFrame {
           return;
         }
         if (interval != null) {
-          Timer(interval, () {
+          repeater._timer = Timer(interval, () {
+            if (repeater._canceled) return;
             scheduleNextFrame();
             binding.addPostFrameCallback((_) => runIteration());
           });
@@ -687,6 +696,7 @@ class PostFrameRepeater {
   final int? maxIterations;
   int iterations = 0;
   bool _canceled = false;
+  Timer? _timer;
   Object? _error;
   StackTrace? _stackTrace;
   final _iterationController = StreamController<int>.broadcast();
@@ -703,6 +713,8 @@ class PostFrameRepeater {
   void cancel() {
     if (_canceled) return;
     _canceled = true;
+    _timer?.cancel();
+    _timer = null;
     _complete();
   }
 
@@ -756,16 +768,18 @@ class _QueuedPostFrameAction<T> {
   void start(VoidCallback onComplete) {
     started = true;
     if (task.isCanceled) {
-      completer.complete(
-        PostFrameResult<T>(
-          canceled: true,
-          value: null,
-          endOfFramePassesWaited: 0,
-          scrollMetricWaitFrames: 0,
-          totalFramesWaited: 0,
-          controllers: const [],
-        ),
-      );
+      if (!completer.isCompleted) {
+        completer.complete(
+          PostFrameResult<T>(
+            canceled: true,
+            value: null,
+            endOfFramePassesWaited: 0,
+            scrollMetricWaitFrames: 0,
+            totalFramesWaited: 0,
+            controllers: const [],
+          ),
+        );
+      }
       onComplete();
       return;
     }
@@ -783,11 +797,15 @@ class _QueuedPostFrameAction<T> {
     WidgetsBinding.instance.scheduleFrame();
     runTask.future.then(
       (result) {
-        completer.complete(result);
+        if (!completer.isCompleted) {
+          completer.complete(result);
+        }
         onComplete();
       },
       onError: (error, stack) {
-        completer.completeError(error, stack);
+        if (!completer.isCompleted) {
+          completer.completeError(error, stack);
+        }
         onComplete();
       },
     );

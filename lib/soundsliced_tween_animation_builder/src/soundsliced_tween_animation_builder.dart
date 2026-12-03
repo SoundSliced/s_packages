@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// A drop-in replacement for [TweenAnimationBuilder] that avoids relying on
-/// ticker providers so it survives hot restarts without engine assertions.
+/// A drop-in replacement for [TweenAnimationBuilder] that drives frames via
+/// [SchedulerBinding.scheduleFrameCallback] (VSync-locked at the display's
+/// native refresh rate, including 120Hz) without relying on a [TickerProvider],
+/// so it survives hot restarts and Flutter Web lifecycle transitions without
+/// disposed-ticker assertions while still respecting [TickerMode].
 class STweenAnimationBuilder<T> extends StatefulWidget {
   const STweenAnimationBuilder({
     super.key,
@@ -42,37 +46,94 @@ class STweenAnimationBuilder<T> extends StatefulWidget {
 }
 
 class _STweenAnimationBuilderState<T> extends State<STweenAnimationBuilder<T>> {
-  static const _frameInterval = Duration(milliseconds: 16);
-
-  Timer? _ticker;
+  int? _frameCallbackId;
   Timer? _delayTimer;
+  late Tween<T> _activeTween;
   late T _currentValue;
-  DateTime? _startTime;
+
+  bool _isRunning = false;
+  bool _tickersEnabled = true;
+  bool _pendingStartAfterResume = false;
+  Duration? _startTimeStamp;
+  Duration _pausedElapsed = Duration.zero;
   int _repeatsDone = 0;
 
   @override
   void initState() {
     super.initState();
-    _currentValue = widget.tween.transform(widget.curve.transform(0.0));
-    _startAnimation();
+    _activeTween = widget.tween;
+    if (_activeTween.begin == null) {
+      _currentValue = _activeTween.end as T;
+      return;
+    }
+    _currentValue = _activeTween.transform(widget.curve.transform(0.0));
+    _startAnimation(notify: false);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled == _tickersEnabled) return;
+
+    _tickersEnabled = enabled;
+    if (!enabled) {
+      // Pause frame scheduling when the subtree is offscreen / covered by a
+      // route while preserving elapsed progress for seamless resume.
+      if (_isRunning) {
+        _cancelScheduledFrame();
+        if (_startTimeStamp != null) {
+          final now = SchedulerBinding.instance.currentFrameTimeStamp;
+          final delta = now - _startTimeStamp!;
+          if (delta > Duration.zero) {
+            _pausedElapsed += delta;
+          }
+          _startTimeStamp = null;
+        }
+      }
+    } else {
+      // Resume where we left off.
+      if (_pendingStartAfterResume) {
+        _pendingStartAfterResume = false;
+        _startAnimationImmediate(notify: false);
+      } else if (_isRunning && _frameCallbackId == null) {
+        _startTimeStamp = null;
+        _scheduleNextFrame();
+      }
+    }
   }
 
   @override
   void didUpdateWidget(covariant STweenAnimationBuilder<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final hasChangedTween = _hasTweenChanged(widget.tween, oldWidget.tween);
     final keyChanged = widget.animationKey != oldWidget.animationKey;
+    final beginChanged = widget.tween.begin != oldWidget.tween.begin;
+    final endChanged = widget.tween.end != oldWidget.tween.end;
+    final typeChanged = widget.tween.runtimeType != oldWidget.tween.runtimeType;
     final durationChanged = widget.duration != oldWidget.duration;
     final curveChanged = widget.curve != oldWidget.curve;
 
-    if (hasChangedTween || keyChanged || durationChanged || curveChanged) {
+    if (keyChanged ||
+        beginChanged ||
+        endChanged ||
+        typeChanged ||
+        durationChanged ||
+        curveChanged) {
       _repeatsDone = 0;
-      _startAnimation();
+      if (!keyChanged && !beginChanged && !typeChanged && endChanged) {
+        // Only `end` changed: retarget smoothly from `_currentValue` to the new
+        // `end` (matching Flutter's TweenAnimationBuilder behavior).
+        _activeTween = _retargetTween(widget.tween, _currentValue);
+      } else {
+        _activeTween = widget.tween;
+      }
+      _startAnimation(notify: false);
       return;
     }
 
-    if (widget.autoRepeat && !oldWidget.autoRepeat && _ticker == null) {
-      _startAnimation();
+    if (widget.autoRepeat && !oldWidget.autoRepeat && !_isRunning) {
+      _activeTween = widget.tween;
+      _startAnimation(notify: false);
     }
   }
 
@@ -80,14 +141,14 @@ class _STweenAnimationBuilderState<T> extends State<STweenAnimationBuilder<T>> {
   void reassemble() {
     super.reassemble();
     if (mounted) {
-      _startAnimation();
+      _activeTween = widget.tween;
+      _startAnimation(notify: true);
     }
   }
 
   @override
   void dispose() {
     _stopAnimation();
-    _delayTimer?.cancel();
     super.dispose();
   }
 
@@ -97,91 +158,158 @@ class _STweenAnimationBuilderState<T> extends State<STweenAnimationBuilder<T>> {
     return _repeatsDone < widget.repeatCount!;
   }
 
-  void _startAnimation() {
+  Tween<T> _retargetTween(Tween<T> source, T current) {
+    if (source is ColorTween) {
+      return ColorTween(begin: current as Color?, end: source.end as Color?)
+          as Tween<T>;
+    }
+    if (source is IntTween) {
+      return IntTween(begin: current as int?, end: source.end as int?)
+          as Tween<T>;
+    }
+    if (source is RectTween) {
+      return RectTween(begin: current as Rect?, end: source.end as Rect?)
+          as Tween<T>;
+    }
+    return Tween<T>(begin: current, end: source.end);
+  }
+
+  void _startAnimation({required bool notify}) {
     _stopAnimation();
 
     if (!mounted) {
       return;
     }
 
+    // No-op animation when begin == end (or begin is null): avoid scheduling
+    // frames for idle layers.
+    if (_activeTween.begin == null || _activeTween.begin == _activeTween.end) {
+      _setProgress(1.0, notify: notify);
+      return;
+    }
+
     if (widget.delay != null && widget.delay! > Duration.zero) {
-      _delayTimer?.cancel();
       _delayTimer = Timer(widget.delay!, () {
-        if (mounted) _startAnimationImmediate();
+        _delayTimer = null;
+        if (!mounted) return;
+        if (!_tickersEnabled) {
+          _pendingStartAfterResume = true;
+          return;
+        }
+        _startAnimationImmediate(notify: true);
       });
       return;
     }
 
-    _startAnimationImmediate();
+    _startAnimationImmediate(notify: notify);
   }
 
-  void _startAnimationImmediate() {
+  void _startAnimationImmediate({required bool notify}) {
     if (widget.duration <= Duration.zero) {
-      _setProgress(1.0);
+      _setProgress(1.0, notify: notify);
       widget.onEnd?.call();
-      if (_canRepeat) {
+      if (_canRepeat && mounted) {
         _repeatsDone++;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _startAnimation());
+        _activeTween = widget.tween;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _startAnimation(notify: true),
+        );
       }
       return;
     }
 
-    _startTime = DateTime.now();
-    _setProgress(0.0);
+    _isRunning = true;
+    _pausedElapsed = Duration.zero;
+    // When starting inside an active frame (initState / didUpdateWidget),
+    // anchor to the current frame's VSync timestamp so the very next frame
+    // advances by the exact inter-frame delta. When starting from idle (e.g.
+    // after a delay Timer), leave null so the first _onFrame anchors cleanly.
+    final scheduler = SchedulerBinding.instance;
+    _startTimeStamp = scheduler.schedulerPhase != SchedulerPhase.idle
+        ? scheduler.currentFrameTimeStamp
+        : null;
 
-    _ticker = Timer.periodic(_frameInterval, (timer) {
-      if (!mounted || _startTime == null) {
-        timer.cancel();
-        _ticker = null;
-        return;
+    _setProgress(0.0, notify: notify);
+
+    if (_tickersEnabled) {
+      _scheduleNextFrame();
+    }
+  }
+
+  void _scheduleNextFrame() {
+    if (_frameCallbackId != null || !mounted || !_isRunning) return;
+    _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback(
+      _onFrame,
+    );
+  }
+
+  void _cancelScheduledFrame() {
+    if (_frameCallbackId != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(_frameCallbackId!);
+      _frameCallbackId = null;
+    }
+  }
+
+  void _onFrame(Duration timeStamp) {
+    _frameCallbackId = null;
+    if (!mounted || !_isRunning || !_tickersEnabled) {
+      return;
+    }
+
+    _startTimeStamp ??= timeStamp;
+    final rawElapsed = timeStamp - _startTimeStamp!;
+    final elapsed =
+        _pausedElapsed +
+        (rawElapsed > Duration.zero ? rawElapsed : Duration.zero);
+    final totalMicros = widget.duration.inMicroseconds;
+    final nextProgress = (elapsed.inMicroseconds / totalMicros).clamp(0.0, 1.0);
+
+    _setProgress(nextProgress, notify: true);
+
+    if (nextProgress >= 1.0) {
+      _isRunning = false;
+      _startTimeStamp = null;
+      _pausedElapsed = Duration.zero;
+      widget.onEnd?.call();
+      if (_canRepeat && mounted) {
+        _repeatsDone++;
+        _activeTween = widget.tween;
+        _startAnimation(notify: true);
       }
+      return;
+    }
 
-      final elapsed = DateTime.now().difference(_startTime!);
-      final totalMicros = widget.duration.inMicroseconds;
-      final nextProgress = (elapsed.inMicroseconds / totalMicros).clamp(
-        0.0,
-        1.0,
-      );
-
-      if (!mounted) {
-        timer.cancel();
-        _ticker = null;
-        return;
-      }
-
-      _setProgress(nextProgress);
-
-      if (nextProgress >= 1.0) {
-        timer.cancel();
-        _ticker = null;
-        widget.onEnd?.call();
-        if (_canRepeat && mounted) {
-          _repeatsDone++;
-          _startAnimation();
-        }
-      }
-    });
+    if (mounted && _isRunning && _tickersEnabled) {
+      _scheduleNextFrame();
+    }
   }
 
   void _stopAnimation() {
-    _ticker?.cancel();
-    _ticker = null;
+    _cancelScheduledFrame();
+    _delayTimer?.cancel();
+    _delayTimer = null;
+    _isRunning = false;
+    _pendingStartAfterResume = false;
+    _startTimeStamp = null;
+    _pausedElapsed = Duration.zero;
   }
 
-  void _setProgress(double progress) {
+  void _setProgress(double progress, {required bool notify}) {
     final clampedProgress = progress.clamp(0.0, 1.0);
     final curvedProgress = widget.curve.transform(clampedProgress);
+    final nextValue = _activeTween.transform(curvedProgress);
 
-    setState(() {
-      _currentValue = widget.tween.transform(curvedProgress);
-    });
-  }
-
-  bool _hasTweenChanged(Tween<T> a, Tween<T> b) {
-    if (a.runtimeType != b.runtimeType) {
-      return true;
+    if (nextValue == _currentValue) {
+      return;
     }
-    return a.begin != b.begin || a.end != b.end;
+
+    if (notify) {
+      setState(() {
+        _currentValue = nextValue;
+      });
+    } else {
+      _currentValue = nextValue;
+    }
   }
 
   @override

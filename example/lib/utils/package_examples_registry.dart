@@ -24,6 +24,7 @@ import 'package:s_packages_example/screens/examples/s_gridview_example_screen.da
 import 'package:s_packages_example/screens/examples/s_ink_button_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_liquid_pull_to_refresh_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_maintenance_button_example_screen.dart';
+import 'package:s_packages_example/screens/examples/s_material_ui_bridge_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_metar_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_modal_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_modoverlay_interleaving_layers_example_screen.dart';
@@ -32,6 +33,8 @@ import 'package:s_packages_example/screens/examples/s_screenshot_example_screen.
 import 'package:s_packages_example/screens/examples/s_sidebar_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_spreadsheet_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_standby_example_screen.dart';
+import 'package:s_packages_example/screens/examples/s_switcher_example_screen.dart';
+import 'package:s_packages_example/screens/examples/s_sync_scroll_controller_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_time_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_toggle_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_universal_html_example_screen.dart';
@@ -68,6 +71,7 @@ class PackageExamplesRegistry {
     's_ink_button': () => const SInkButtonExampleScreen(),
     's_liquid_pull_to_refresh': () => const SLiquidPullToRefreshExampleScreen(),
     's_maintenance_button': () => const SMaintenanceButtonExampleScreen(),
+    's_material_ui_bridge': () => const SMaterialUiBridgeExampleScreen(),
     's_metar': () => const SMetarExampleScreen(),
     's_modal': () => const SModalExampleScreen(),
     's_offstage': () => const SOffstageExampleScreen(),
@@ -75,6 +79,9 @@ class PackageExamplesRegistry {
     's_sidebar': () => const SSidebarExampleScreen(),
     's_spreadsheet': () => const SSpreadsheetExampleScreen(),
     's_standby': () => const SStandbyExampleScreen(),
+    's_switcher': () => const SSwitcherExampleScreen(),
+    's_sync_scroll_controller': () =>
+        const SSyncScrollControllerExampleScreen(),
     's_time': () => const STimeExampleScreen(),
     's_toggle': () => const SToggleExampleScreen(),
     's_universal_html': () => const SUniversalHtmlExampleScreen(),

@@ -69,6 +69,7 @@ class SClient {
 
   /// Reconfigures the singleton instance.
   static void configure(ClientConfig config) {
+    _instance?.close();
     _instance = SClient(config: config);
   }
 
@@ -128,6 +129,16 @@ class SClient {
     final result = Map<String, String>.from(headers);
     result.remove('Content-Type');
     result.remove('content-type');
+    return result;
+  }
+
+  /// Strips Content-Type and Content-Length headers for redirect-to-GET requests.
+  Map<String, String> _withoutBodyHeaders(Map<String, String> headers) {
+    final result = Map<String, String>.from(headers);
+    result.removeWhere((key, _) {
+      final lower = key.toLowerCase();
+      return lower == 'content-type' || lower == 'content-length';
+    });
     return result;
   }
 
@@ -277,6 +288,7 @@ class SClient {
   Future<ClientResult> _executeWithRetry({
     required ClientRequest request,
     required Future<ClientResult> Function() execute,
+    String? cancelKey,
   }) async {
     int attempts = 0;
     Duration delay = config.retryDelay;
@@ -285,6 +297,10 @@ class SClient {
       attempts++;
       final result = await execute();
       final (response, error) = result;
+
+      if (error?.type == ClientErrorType.cancelled) {
+        return result;
+      }
 
       // Check if we should retry
       bool shouldRetry = false;
@@ -301,8 +317,26 @@ class SClient {
         return result;
       }
 
-      // Wait before retrying
+      // Wait before retrying, respecting cancellation during backoff
+      dio.CancelToken? retryCancelToken;
+      if (cancelKey != null) {
+        retryCancelToken = dio.CancelToken();
+        _cancelTokens[cancelKey] = retryCancelToken;
+      }
       await Future.delayed(delay);
+      if (cancelKey != null) {
+        _cancelTokens.remove(cancelKey);
+      }
+      if (retryCancelToken != null && retryCancelToken.isCancelled) {
+        return (
+          null,
+          ClientException(
+            message: 'Request cancelled',
+            url: request.url,
+            type: ClientErrorType.cancelled,
+          ),
+        );
+      }
       if (config.exponentialBackoff) {
         delay *= 2;
       }
@@ -492,6 +526,7 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
+      cancelKey: cancelKey,
       execute: () => _performGet(
         processedRequest,
         timeout,
@@ -792,6 +827,7 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
+      cancelKey: cancelKey,
       execute: () => _performPost(
         processedRequest,
         timeout,
@@ -932,7 +968,7 @@ class SClient {
             final redirectResponse = await _dio.getUri(
               resolvedRedirectUri,
               options: dio.Options(
-                headers: request.headers,
+                headers: _withoutBodyHeaders(request.headers),
                 connectTimeout: config.connectTimeout,
                 receiveTimeout: timeout ?? config.receiveTimeout,
                 sendTimeout: config.sendTimeout,
@@ -979,7 +1015,10 @@ class SClient {
             final resolvedRedirectUri = Uri.parse(request.url)
                 .resolve(redirectUrl);
             final redirectResponse = await _withTimeout(
-              _http.get(resolvedRedirectUri, headers: request.headers),
+              _http.get(
+                resolvedRedirectUri,
+                headers: _withoutBodyHeaders(request.headers),
+              ),
               timeout ?? config.receiveTimeout,
             );
             effectiveResponse = redirectResponse;
@@ -1064,6 +1103,7 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
+      cancelKey: cancelKey,
       execute: () => _performPut(
         processedRequest,
         timeout,
@@ -1136,7 +1176,7 @@ class SClient {
             final redirectResponse = await _dio.getUri(
               resolvedRedirectUri,
               options: dio.Options(
-                headers: request.headers,
+                headers: _withoutBodyHeaders(request.headers),
                 connectTimeout: config.connectTimeout,
                 receiveTimeout: timeout ?? config.receiveTimeout,
                 sendTimeout: config.sendTimeout,
@@ -1183,7 +1223,10 @@ class SClient {
             final resolvedRedirectUri = Uri.parse(request.url)
                 .resolve(redirectUrl);
             final redirectResponse = await _withTimeout(
-              _http.get(resolvedRedirectUri, headers: request.headers),
+              _http.get(
+                resolvedRedirectUri,
+                headers: _withoutBodyHeaders(request.headers),
+              ),
               timeout ?? config.receiveTimeout,
             );
             effectiveResponse = redirectResponse;
@@ -1332,6 +1375,7 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
+      cancelKey: cancelKey,
       execute: () => _performPatch(
         processedRequest,
         timeout,
@@ -1558,6 +1602,7 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
+      cancelKey: cancelKey,
       execute: () => _performDelete(
         processedRequest,
         timeout,
@@ -1778,8 +1823,14 @@ class SClient {
 
     final result = await _executeWithRetry(
       request: processedRequest,
-      execute: () =>
-          _performHead(processedRequest, timeout, clientType, validateStatus),
+      cancelKey: cancelKey,
+      execute: () => _performHead(
+        processedRequest,
+        timeout,
+        clientType,
+        cancelKey,
+        validateStatus,
+      ),
     );
 
     _handleCallbacks(
@@ -1800,6 +1851,7 @@ class SClient {
     ClientRequest request,
     Duration? timeout,
     ClientType? clientType,
+    String? cancelKey,
     bool Function(int?)? validateStatus,
   ) async {
     final useClient = clientType ?? config.clientType;
@@ -1807,6 +1859,12 @@ class SClient {
 
     try {
       if (useClient == ClientType.dio) {
+        dio.CancelToken? cancelToken;
+        if (cancelKey != null) {
+          cancelToken = dio.CancelToken();
+          _cancelTokens[cancelKey] = cancelToken;
+        }
+
         final response = await _dio.head(
           request.url,
           options: dio.Options(
@@ -1818,9 +1876,11 @@ class SClient {
             maxRedirects: config.followRedirects ? config.maxRedirects : null,
             validateStatus: validateStatus ?? (status) => true,
           ),
+          cancelToken: cancelToken,
         );
 
         stopwatch.stop();
+        if (cancelKey != null) _cancelTokens.remove(cancelKey);
 
         final httpResponse = _dioToResponse(
           response,
@@ -1853,6 +1913,7 @@ class SClient {
       }
     } catch (e) {
       stopwatch.stop();
+      if (cancelKey != null) _cancelTokens.remove(cancelKey);
       return (null, _toException(e, request.url));
     }
   }

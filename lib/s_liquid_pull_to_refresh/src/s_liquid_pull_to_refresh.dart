@@ -135,7 +135,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
   bool? _isIndicatorAtTop;
   double? _dragOffset;
 
-  bool _disposed = false;
+  bool _isDisposed = false;
 
   @override
   void initState() {
@@ -172,6 +172,13 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
   // Track all active animation cancelers
   final Set<VoidCallback> _activeAnimationCancelers = <VoidCallback>{};
 
+  void _cancelActiveAnimations() {
+    for (final cancel in _activeAnimationCancelers.toList()) {
+      cancel();
+    }
+    _activeAnimationCancelers.clear();
+  }
+
   Future<void> _animateValue({
     required double Function() getCurrentValue,
     required void Function(double) setValue,
@@ -179,6 +186,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
     required Duration duration,
     Curve curve = Curves.linear,
   }) async {
+    if (_isDisposed || !mounted) return;
     final startValue = getCurrentValue();
     final startTime = DateTime.now();
     bool cancelled = false;
@@ -186,18 +194,18 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
     _activeAnimationCancelers.add(cancel);
     try {
       while (!cancelled &&
-          !_disposed &&
+          !_isDisposed &&
           mounted &&
           DateTime.now().difference(startTime) < duration) {
         final elapsed = DateTime.now().difference(startTime).inMilliseconds;
         final t = (elapsed / duration.inMilliseconds).clamp(0.0, 1.0);
         final curvedT = curve.transform(t);
         final value = startValue + (targetValue - startValue) * curvedT;
-        if (cancelled || _disposed) break;
+        if (cancelled || _isDisposed) break;
         if (mounted) setState(() => setValue(value));
         await Future.delayed(const Duration(milliseconds: 16)); // ~60fps
       }
-      if (!cancelled && !_disposed && mounted) {
+      if (!cancelled && !_isDisposed && mounted) {
         setState(() => setValue(targetValue));
       }
     } finally {
@@ -207,7 +215,8 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
 
   @override
   void dispose() {
-    _disposed = true;
+    _isDisposed = true;
+    _cancelActiveAnimations();
     _progressingTimer?.cancel();
     _progressingTimer = null;
     super.dispose();
@@ -296,6 +305,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
   // Stop showing the progress indicator.
   Future<void> _dismiss(_SLiquidPullToRefreshMode newMode) async {
     await Future<void>.value();
+    if (_isDisposed || !mounted) return;
     // This can only be called from _show() when refreshing and
     // _handleScrollNotification in response to a ScrollEndNotification or
     // direction change.
@@ -306,12 +316,8 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
     setState(() {
       _mode = newMode;
     });
-    // Cancel all running animations
-    for (final cancel in _activeAnimationCancelers.toList()) {
-      cancel();
-    }
-    _activeAnimationCancelers.clear();
-    _disposed = true;
+    // Cancel any previously running animations before starting exit animations
+    _cancelActiveAnimations();
     switch (_mode) {
       case _SLiquidPullToRefreshMode.done:
         //stop progressing animation
@@ -334,7 +340,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
         );
 
         // Start parallel animations
-        final futures = <Future>[
+        final futures = <Future<void>>[
           // progress ring disappear animation
           _animateValue(
             getCurrentValue: () => _ringOpacityValue,
@@ -359,6 +365,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
 
         // Wait for parallel animations, then do peak animation
         await Future.wait(futures);
+        if (_isDisposed || !mounted || _mode != newMode) return;
 
         await _animateValue(
           getCurrentValue: () => _peakHeightDownValue,
@@ -366,6 +373,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
           targetValue: 0.3,
           duration: animDuration,
         );
+        if (_isDisposed || !mounted || _mode != newMode) return;
 
         _animateValue(
           getCurrentValue: () => _radiusValue,
@@ -382,6 +390,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
           duration: shortDuration,
           curve: Curves.easeOut,
         );
+        if (_isDisposed || !mounted || _mode != newMode) return;
         setState(() => _peakHeightDownValue = 0.0);
 
         await _animateValue(
@@ -390,6 +399,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
           targetValue: 0.0,
           duration: animDuration,
         );
+        if (_isDisposed || !mounted || _mode != newMode) return;
         break;
 
       case _SLiquidPullToRefreshMode.canceled:
@@ -399,18 +409,17 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
           targetValue: 0.0,
           duration: _kIndicatorScaleDuration,
         );
+        if (_isDisposed || !mounted || _mode != newMode) return;
         break;
       default:
         assert(false);
     }
-    // Reset _disposed to false for next use unless widget is disposed
-    if (mounted && _mode == newMode) {
+    if (!_isDisposed && mounted && _mode == newMode) {
       _dragOffset = null;
       _isIndicatorAtTop = null;
       setState(() {
         _mode = null;
       });
-      _disposed = false;
     }
   }
 
@@ -484,10 +493,10 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
     // Cancel any existing timer before starting a new one
     _progressingTimer?.cancel();
     _progressingTimer = null;
-    if (_disposed) return;
+    if (_isDisposed || !mounted) return;
 
     // Kick off animations (do not await yet)
-    final animationFutures = <Future>[
+    final animationFutures = <Future<void>>[
       _animateValue(
         getCurrentValue: () => _positionValue,
         setValue: (v) => _positionValue = v,
@@ -530,7 +539,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
       _progressingTimer = Timer.periodic(const Duration(milliseconds: 16), (
         timer,
       ) {
-        if (_disposed ||
+        if (_isDisposed ||
             !mounted ||
             _mode != _SLiquidPullToRefreshMode.refresh) {
           timer.cancel();
@@ -549,10 +558,12 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
       // Invoke refresh callback immediately
       final Future<void> refreshResult = widget.onRefresh();
       refreshResult.whenComplete(() {
-        if (!_disposed &&
+        if (!_isDisposed &&
             mounted &&
             _mode == _SLiquidPullToRefreshMode.refresh) {
-          completer.complete();
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
           _dismiss(_SLiquidPullToRefreshMode.done);
         }
       });
@@ -560,9 +571,10 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
 
     // Allow initial animations to finish (non-blocking for refresh completion)
     await Future.wait(animationFutures);
+    if (_isDisposed || !mounted) return;
 
     // Decorative spring animation (skip if already dismissed)
-    if (!_disposed && mounted && _mode == _SLiquidPullToRefreshMode.refresh) {
+    if (_mode == _SLiquidPullToRefreshMode.refresh) {
       await _animateValue(
         getCurrentValue: () => _springValue,
         setValue: (v) => _springValue = v,
@@ -606,7 +618,7 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
 
     // assigning default color and background color
     Color defaultColor = Theme.of(context).colorScheme.secondary;
-    Color defaultBackgroundColor = Colors.white;
+    Color defaultBackgroundColor = Theme.of(context).colorScheme.surface;
 
     // assigning default height
     double defaultHeight = 100.0;
@@ -647,48 +659,50 @@ class SLiquidPullToRefreshState extends State<SLiquidPullToRefresh> {
                 child: child,
               ),
         // Refined gradient background with depth
-        ClipPath(
-          clipper: SCurveHillClipper(
-            centreHeight: height,
-            curveHeight: height / 2 * _springValue,
-            peakHeight: 0,
-            peakWidth: 0,
-          ),
-          child: Stack(
-            children: [
-              // Main gradient
-              Container(
-                height: _positionValue * height * 1.5,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      color.withValues(alpha: 0.15 + (_positionValue * 0.1)),
-                      color.withValues(alpha: 0.08),
-                      color.withValues(alpha: 0.0),
-                    ],
-                    stops: const [0.0, 0.4, 1.0],
-                  ),
-                ),
-              ),
-              // Subtle top accent line for polish
-              if (_positionValue > 0.3)
+        RepaintBoundary(
+          child: ClipPath(
+            clipper: SCurveHillClipper(
+              centreHeight: height,
+              curveHeight: height / 2 * _springValue,
+              peakHeight: 0,
+              peakWidth: 0,
+            ),
+            child: Stack(
+              children: [
+                // Main gradient
                 Container(
-                  height: 2,
+                  height: _positionValue * height * 1.5,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
                       colors: [
-                        color.withValues(alpha: 0.0),
-                        color.withValues(alpha: 0.3),
+                        color.withValues(alpha: 0.15 + (_positionValue * 0.1)),
+                        color.withValues(alpha: 0.08),
                         color.withValues(alpha: 0.0),
                       ],
+                      stops: const [0.0, 0.4, 1.0],
                     ),
                   ),
                 ),
-            ],
+                // Subtle top accent line for polish
+                if (_positionValue > 0.3)
+                  Container(
+                    height: 2,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          color.withValues(alpha: 0.0),
+                          color.withValues(alpha: 0.3),
+                          color.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         // Enhanced spinner indicator
@@ -770,11 +784,13 @@ class _SCircularProgressState extends State<_SCircularProgress> {
       width: size,
       child: Opacity(
         opacity: widget.progressCircleOpacity,
-        child: CustomPaint(
-          painter: _ModernSpinnerPainter(
-            backgroundColor: widget.backgroundColor,
-            progress: widget.progressPercent,
-            strokeWidth: widget.progressCircleBorderWidth,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _ModernSpinnerPainter(
+              backgroundColor: widget.backgroundColor,
+              progress: widget.progressPercent,
+              strokeWidth: widget.progressCircleBorderWidth,
+            ),
           ),
         ),
       ),
@@ -784,15 +800,38 @@ class _SCircularProgressState extends State<_SCircularProgress> {
 
 /// Modern minimalist spinner painter
 class _ModernSpinnerPainter extends CustomPainter {
+  static const List<double> _dotCos = <double>[
+    0.0, // cos(-pi/2)
+    0.8660254037844386, // cos(-pi/2 + 2*pi/3)
+    -0.8660254037844386, // cos(-pi/2 + 4*pi/3)
+  ];
+  static const List<double> _dotSin = <double>[
+    -1.0, // sin(-pi/2)
+    0.5, // sin(-pi/2 + 2*pi/3)
+    0.5, // sin(-pi/2 + 4*pi/3)
+  ];
+
   final Color backgroundColor;
   final double progress;
   final double strokeWidth;
+
+  final Paint _glowPaint;
+  final Paint _dotPaint;
+  final Paint _arcPaint;
 
   _ModernSpinnerPainter({
     required this.backgroundColor,
     required this.progress,
     required this.strokeWidth,
-  });
+  }) : _glowPaint = Paint()
+         ..style = PaintingStyle.fill
+         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+       _dotPaint = Paint()..style = PaintingStyle.fill,
+       _arcPaint = Paint()
+         ..color = backgroundColor.withValues(alpha: 0.25)
+         ..style = PaintingStyle.stroke
+         ..strokeWidth = strokeWidth * 0.7
+         ..strokeCap = StrokeCap.round;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -801,63 +840,44 @@ class _ModernSpinnerPainter extends CustomPainter {
 
     // Draw three refined dots arranged in a circle
     final dotRadius = strokeWidth * 1.3;
-    final dotPositions = [
-      Offset(
-        center.dx + radius * math.cos(-math.pi / 2),
-        center.dy + radius * math.sin(-math.pi / 2),
-      ),
-      Offset(
-        center.dx + radius * math.cos(-math.pi / 2 + 2 * math.pi / 3),
-        center.dy + radius * math.sin(-math.pi / 2 + 2 * math.pi / 3),
-      ),
-      Offset(
-        center.dx + radius * math.cos(-math.pi / 2 + 4 * math.pi / 3),
-        center.dy + radius * math.sin(-math.pi / 2 + 4 * math.pi / 3),
-      ),
-    ];
+    final glowRadius = dotRadius * 1.8;
 
     // Animate dots with smoother pulsing effect
-    for (int i = 0; i < dotPositions.length; i++) {
-      final phaseOffset = i / dotPositions.length;
+    for (int i = 0; i < 3; i++) {
+      final dotPosition = Offset(
+        center.dx + radius * _dotCos[i],
+        center.dy + radius * _dotSin[i],
+      );
+      final phaseOffset = i / 3;
       final dotProgress = ((progress + phaseOffset) % 1.0);
       // Smoother sine-based opacity curve
       final opacity = 0.35 + (0.65 * math.sin(dotProgress * math.pi));
 
       // Draw subtle glow for depth
-      final glowPaint = Paint()
-        ..color = backgroundColor.withValues(alpha: opacity * 0.15)
-        ..style = PaintingStyle.fill
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-
-      canvas.drawCircle(dotPositions[i], dotRadius * 1.8, glowPaint);
+      _glowPaint.color = backgroundColor.withValues(alpha: opacity * 0.15);
+      canvas.drawCircle(dotPosition, glowRadius, _glowPaint);
 
       // Draw main dot
-      final paint = Paint()
-        ..color = backgroundColor.withValues(alpha: opacity)
-        ..style = PaintingStyle.fill;
-
-      canvas.drawCircle(dotPositions[i], dotRadius, paint);
+      _dotPaint.color = backgroundColor.withValues(alpha: opacity);
+      canvas.drawCircle(dotPosition, dotRadius, _dotPaint);
     }
 
     // Draw refined connecting arc with gradient-like effect
-    final arcPaint = Paint()
-      ..color = backgroundColor.withValues(alpha: 0.25)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth * 0.7
-      ..strokeCap = StrokeCap.round;
-
     final arcSweep = progress * math.pi * 2;
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),
       -math.pi / 2,
       arcSweep,
       false,
-      arcPaint,
+      _arcPaint,
     );
   }
 
   @override
-  bool shouldRepaint(_ModernSpinnerPainter oldDelegate) => true;
+  bool shouldRepaint(_ModernSpinnerPainter oldDelegate) =>
+      oldDelegate.backgroundColor != backgroundColor ||
+      oldDelegate.progress != progress ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
 
 class SRingPainter extends CustomPainter {
@@ -894,7 +914,11 @@ class SRingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CustomPainter oldDelegate) => true;
+  bool shouldRepaint(SRingPainter oldDelegate) =>
+      oldDelegate.paintWidth != paintWidth ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.progressPercent != progressPercent ||
+      oldDelegate.startAngle != startAngle;
 }
 
 //********************************************************** */
@@ -917,14 +941,15 @@ class SCurveHillClipper extends CustomClipper<Path> {
   Path getClip(Size size) {
     var path = Path();
     if (size.height >= centreHeight) {
-      if (curveHeight > (size.height - centreHeight)) {
-        curveHeight = size.height - centreHeight;
-      }
+      final double maxCurveHeight = size.height - centreHeight;
+      final double effectiveCurveHeight = curveHeight > maxCurveHeight
+          ? maxCurveHeight
+          : curveHeight;
 
       path.lineTo(0.0, centreHeight);
 
       // Simple, elegant arc - minimal design
-      final arcHeight = centreHeight + (curveHeight * 0.6);
+      final arcHeight = centreHeight + (effectiveCurveHeight * 0.6);
 
       path.quadraticBezierTo(
         size.width / 2,
@@ -946,5 +971,9 @@ class SCurveHillClipper extends CustomClipper<Path> {
   }
 
   @override
-  bool shouldReclip(CustomClipper<Path> oldClipper) => true;
+  bool shouldReclip(SCurveHillClipper oldClipper) =>
+      oldClipper.centreHeight != centreHeight ||
+      oldClipper.curveHeight != curveHeight ||
+      oldClipper.peakHeight != peakHeight ||
+      oldClipper.peakWidth != peakWidth;
 }

@@ -329,4 +329,111 @@ void main() {
       expect(PopOverlay.isActiveById('base_pop'), isFalse);
     },
   );
+
+  testWidgets(
+    'PopOverlay and Modal colored dismiss barriers animate smoothly on appear and disappear',
+    (WidgetTester tester) async {
+      final BuildContext context = await pumpHost(tester);
+      const barrierColor = Color(0x80123456);
+
+      double? barrierOpacity() {
+        final coloredBoxFinder = find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == barrierColor,
+        );
+        if (coloredBoxFinder.evaluate().isEmpty) return 0.0;
+        final opacityFinder = find.ancestor(
+          of: coloredBoxFinder,
+          matching: find.byType(Opacity),
+        );
+        if (opacityFinder.evaluate().isEmpty) return null;
+        return tester.widget<Opacity>(opacityFinder.first).opacity;
+      }
+
+      // 1. PopOverlay barrier fades in from 0 -> 1 (never snaps to 1 on frame 0).
+      PopOverlay.addPop(
+        PopOverlayContent(
+          id: 'fade_pop',
+          dismissBarrierColor: barrierColor,
+          shouldAnimatePopup: true,
+          widget: const Text('Fade Pop'),
+        ),
+        context: context,
+      );
+      await tester.pump();
+      expect(
+        barrierOpacity(),
+        lessThan(0.05),
+        reason: 'PopOverlay barrier must start faded out on initial frame',
+      );
+
+      await tester.pump(const Duration(milliseconds: 100));
+      final popMidIn = barrierOpacity()!;
+      expect(
+        popMidIn,
+        greaterThan(0.05),
+        reason: 'PopOverlay barrier must animate smoothly during fade-in',
+      );
+      expect(popMidIn, lessThan(1.0));
+
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(barrierOpacity(), closeTo(1.0, 0.01));
+
+      // PopOverlay barrier fades out smoothly from 1 -> 0 (never snaps to 0).
+      PopOverlay.removePop('fade_pop');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final popMidOut = barrierOpacity()!;
+      expect(
+        popMidOut,
+        greaterThan(0.05),
+        reason: 'PopOverlay barrier must not snap to 0 on exit',
+      );
+      expect(popMidOut, lessThan(0.99));
+
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(PopOverlay.isActiveById('fade_pop'), isFalse);
+
+      // 2. Modal dialog barrier fades in from 0 -> 1 and out from 1 -> 0.
+      Modal.show(
+        id: 'fade_dialog',
+        modalType: ModalType.dialog,
+        barrierColor: barrierColor,
+        builder: () => const Text('Fade Dialog'),
+      );
+      await tester.pump();
+      expect(
+        barrierOpacity(),
+        lessThan(0.05),
+        reason: 'Modal barrier must start faded out on initial frame',
+      );
+
+      await tester.pump(const Duration(milliseconds: 100));
+      final modalMidIn = barrierOpacity()!;
+      expect(
+        modalMidIn,
+        greaterThan(0.05),
+        reason: 'Modal barrier must animate smoothly during fade-in',
+      );
+      expect(modalMidIn, lessThan(1.0));
+
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(barrierOpacity(), closeTo(1.0, 0.01));
+
+      // Modal barrier fades out smoothly on dismiss.
+      final dismissFuture = Modal.dismissDialog(id: 'fade_dialog');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final modalMidOut = barrierOpacity()!;
+      expect(
+        modalMidOut,
+        greaterThan(0.05),
+        reason: 'Modal barrier must not snap to 0 on dismiss',
+      );
+      expect(modalMidOut, lessThan(0.99));
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await dismissFuture;
+      expect(Modal.isDialogActive, isFalse);
+    },
+  );
 }

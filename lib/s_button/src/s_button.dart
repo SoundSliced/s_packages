@@ -1,5 +1,4 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:s_packages/s_packages.dart';
 
@@ -18,12 +17,13 @@ class Delayed extends StatefulWidget {
 
 class _DelayedState extends State<Delayed> {
   bool _initialized = false;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     if (widget.delay != null) {
-      Future.delayed(widget.delay!, () {
+      _timer = Timer(widget.delay!, () {
         if (mounted) {
           setState(() {
             _initialized = true;
@@ -33,6 +33,12 @@ class _DelayedState extends State<Delayed> {
     } else {
       _initialized = true;
     }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -216,15 +222,12 @@ class _SButtonState extends State<SButton> with BubbleLabelMixin {
   }
 
   void _isButtonOrNot() {
-    if (!widget.isActive || widget.ignoreChildWidgetOnTap) {
-      ignoreChildWidgetOnTap = true;
-    }
+    ignoreChildWidgetOnTap = !widget.isActive || widget.ignoreChildWidgetOnTap;
   }
 
   @override
   void didUpdateWidget(covariant SButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    bool shouldUpdate = false;
 
     final shouldUpdateIgnorePointer =
         oldWidget.ignoreChildWidgetOnTap != widget.ignoreChildWidgetOnTap ||
@@ -238,16 +241,10 @@ class _SButtonState extends State<SButton> with BubbleLabelMixin {
 
     if (shouldUpdateCache) {
       _cacheComputedValues();
-      shouldUpdate = true;
     }
 
     if (shouldUpdateIgnorePointer) {
       _isButtonOrNot();
-      shouldUpdate = true;
-    }
-
-    if (shouldUpdate) {
-      setState(() {});
     }
   }
 
@@ -344,17 +341,23 @@ class _SButtonState extends State<SButton> with BubbleLabelMixin {
           child,
           Positioned.fill(
             child: IgnorePointer(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: widget.selectedColor?.withValues(alpha: 0.8),
-                  shape: widget.isCircleButton
-                      ? BoxShape.circle
-                      : BoxShape.rectangle,
-                  borderRadius: widget.isCircleButton
-                      ? null
-                      : _effectiveBorderRadius,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 300),
+                builder: (context, opacity, child) =>
+                    Opacity(opacity: opacity, child: child),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: widget.selectedColor?.withValues(alpha: 0.8),
+                    shape: widget.isCircleButton
+                        ? BoxShape.circle
+                        : BoxShape.rectangle,
+                    borderRadius: widget.isCircleButton
+                        ? null
+                        : _effectiveBorderRadius,
+                  ),
                 ),
-              ).animate(effects: [FadeEffect(duration: 0.3.sec)]),
+              ),
             ),
           ),
         ],

@@ -148,9 +148,18 @@ class SToggleState extends State<SToggle> {
   // change state of widget when clicked on widget.
   void changeState() {
     if (!_isAnimating) {
-      _targetValue = !value;
-      _isAnimating = true;
-      _animationKey++;
+      final nextValue = !value;
+      if (mounted) {
+        setState(() {
+          _targetValue = nextValue;
+          _isAnimating = true;
+          _animationKey++;
+        });
+      } else {
+        _targetValue = nextValue;
+        _isAnimating = true;
+        _animationKey++;
+      }
 
       // Call onChange
       if (widget.onChange != null) widget.onChange!(_targetValue);
@@ -167,8 +176,8 @@ class SToggleState extends State<SToggle> {
     // initialize smoothed small X to current small circle center
     final leftX = widget._width / 4.0;
     final rightX = widget._width * 3.0 / 4.0;
-    _smoothedSmallX = value ? rightX : leftX;
-    // _dragStartSmallX set is not needed yet; pointer-based mapping is used
+    _dragStartSmallX = value ? rightX : leftX;
+    _smoothedSmallX = _dragStartSmallX;
     _isDragging = true;
     _dragProgress = 0.0;
     _lastPointerX = details.localPosition.dx;
@@ -244,8 +253,12 @@ class SToggleState extends State<SToggle> {
     _dragProgress = 0.0;
 
     if (_isAnimating) {
-      // Ignore drags during animation, reset accumulation
+      // Ignore drags during animation, reset accumulation and clear dragging visual
       _dragDelta = 0.0;
+      _dragStartX = null;
+      _dragStartSmallX = null;
+      _lastPointerX = null;
+      setState(() {});
       return;
     }
 
@@ -269,41 +282,33 @@ class SToggleState extends State<SToggle> {
         ? (delta > 0 ? false : true)
         : (delta > 0 ? true : false);
 
-    // If we've progressed past the animation phase split, commit immediately
-    if (endProgress >= progressCommitThreshold || delta.abs() >= threshold) {
-      if (desired != value) {
-        // Resume animation from current drag position to completion
-        final d = endProgress; // normalized progress
-        setState(() {
-          _targetValue = desired;
-          _resumeFromProgress = d;
-          _isResuming = true;
-          _resumeToEnd = 1.0;
-          _isAnimating = true;
-          _animationKey++;
-        });
-        if (widget.onChange != null) widget.onChange!(_targetValue);
-      }
-    } else {
-      // Below threshold: revert to current state from drag position.
-      // Resume the tween from the visual background mix back to the original side.
-      final d = endDragProgress.abs().clamp(0.0, 1.0);
+    // If we've progressed past the animation phase split and direction changes state, commit
+    if ((endProgress >= progressCommitThreshold || delta.abs() >= threshold) &&
+        desired != value) {
+      // Resume animation from current drag position to completion
+      final d = endProgress; // normalized progress
       setState(() {
-        _targetValue = value; // keep current state
-        // Map from current backgroundMix to tween progress start:
-        // During drag, backgroundMix = value ? (1 - d) : d.
-        // For animation builder:
-        //  - If targetValue==true (ON), backgroundMix = progress.
-        //  - If targetValue==false (OFF), backgroundMix = 1 - progress.
-        // Therefore starting progress should be (1 - d) in both cases.
-        _resumeFromProgress = (1.0 - d);
+        _targetValue = desired;
+        _resumeFromProgress = d;
         _isResuming = true;
-        // End progress: 1.0 returns to original side for both ON and OFF
-        // (ON: mix = 1; OFF: mix = 1 - 1 = 0)
         _resumeToEnd = 1.0;
         _isAnimating = true;
         _animationKey++;
       });
+      if (widget.onChange != null) widget.onChange!(_targetValue);
+    } else if (endProgress > 0.0) {
+      // Below threshold or dragged toward current side: revert to current state from drag position.
+      final d = endProgress;
+      setState(() {
+        _targetValue = value; // keep current state
+        _resumeFromProgress = (1.0 - d);
+        _isResuming = true;
+        _resumeToEnd = 1.0;
+        _isAnimating = true;
+        _animationKey++;
+      });
+    } else {
+      setState(() {});
     }
     // Reset drag delta after evaluation
     _dragDelta = 0.0;
@@ -317,26 +322,29 @@ class SToggleState extends State<SToggle> {
   void didUpdateWidget(SToggle oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      // If our current internal value already matches the new prop, do not re-animate
-      if (value == widget.value) {
+      // If our current internal value already matches the new prop and we are
+      // not mid-animation toward the opposite state, do not re-animate.
+      if (value == widget.value && !_isAnimating) {
         _targetValue = widget.value;
-        // Ensure flags are reset to avoid stray animations later
-        _isAnimating = false;
         _isResuming = false;
         _resumeFromProgress = null;
         _resumeToEnd = 1.0;
         return;
       }
 
-      // Otherwise, programmatic change: animate to match new target only if not currently animating
-      _targetValue = widget.value;
-      if (!_isAnimating) {
-        _isAnimating = true;
-        _isResuming = false;
-        _resumeFromProgress = null;
-        _resumeToEnd = 1.0;
-        _animationKey++;
+      // If already animating toward the new value, let it continue.
+      if (_isAnimating && _targetValue == widget.value) {
+        return;
       }
+
+      // Programmatic change (including mid-animation reversal): start animating
+      // toward the new target value.
+      _targetValue = widget.value;
+      _isAnimating = true;
+      _isResuming = false;
+      _resumeFromProgress = null;
+      _resumeToEnd = 1.0;
+      _animationKey++;
       // Note: onChange is not called for programmatic changes, only for user interactions
     }
   }
@@ -511,32 +519,36 @@ class SToggleState extends State<SToggle> {
             }
 
             // Debug prints removed for production
-            return CustomPaint(
-              painter: _ProfileCardPainter(
-                offColor: widget.offColor,
-                onColor: widget.onColor,
-                leftRadius: leftRadius,
-                rightRadius: rightRadius,
-                littleLeftRadius: littleLeftRadius,
-                littleRightRadius: littleRightRadius,
-                isDragging: _isDragging,
-                dragProgress: _smoothedDragProgress,
-                debugPointerX: widget.debugShowPointers ? _lastPointerX : null,
-                debugSmoothedSmallX: widget.debugShowPointers
-                    ? _smoothedSmallX
-                    : null,
-                drawBackground: widget.animateBackground,
-                backgroundMix: backgroundMix,
-                backgroundOpacity: widget.backgroundOpacity,
-                borderWidth: widget.borderWidth,
-                borderColor: widget.borderColor,
-                littleBorderWidth: widget.littleBorderWidth,
-                littleBorderColor: widget.littleBorderColor,
-                littleShadowBlurSigma: widget.littleShadowBlurSigma,
-                littleShadowOffset: widget.littleShadowOffset,
-                littleShadowColor: widget.littleShadowColor,
-                value: displayValue,
-                stateValue: value,
+            return RepaintBoundary(
+              child: CustomPaint(
+                painter: _ProfileCardPainter(
+                  offColor: widget.offColor,
+                  onColor: widget.onColor,
+                  leftRadius: leftRadius,
+                  rightRadius: rightRadius,
+                  littleLeftRadius: littleLeftRadius,
+                  littleRightRadius: littleRightRadius,
+                  isDragging: _isDragging,
+                  dragProgress: _smoothedDragProgress,
+                  debugPointerX: widget.debugShowPointers
+                      ? _lastPointerX
+                      : null,
+                  debugSmoothedSmallX: widget.debugShowPointers
+                      ? _smoothedSmallX
+                      : null,
+                  drawBackground: widget.animateBackground,
+                  backgroundMix: backgroundMix,
+                  backgroundOpacity: widget.backgroundOpacity,
+                  borderWidth: widget.borderWidth,
+                  borderColor: widget.borderColor,
+                  littleBorderWidth: widget.littleBorderWidth,
+                  littleBorderColor: widget.littleBorderColor,
+                  littleShadowBlurSigma: widget.littleShadowBlurSigma,
+                  littleShadowOffset: widget.littleShadowOffset,
+                  littleShadowColor: widget.littleShadowColor,
+                  value: displayValue,
+                  stateValue: value,
+                ),
               ),
             );
           },

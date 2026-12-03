@@ -57,12 +57,18 @@ class SMaterialUiBridge extends StatelessWidget {
     );
   }
 
+  static final Expando<ThemeData> _themeCache = Expando<ThemeData>(
+    'SMaterialUiBridge.themeCache',
+  );
+
   /// Maps a `package:flutter/material.dart` theme to a `package:material_ui`
   /// one. Colours, text, density and the common component themes carry
   /// over; theme extensions do not, as their classes extend the legacy
   /// `ThemeExtension`.
   static ThemeData mapLegacyTheme(legacy.ThemeData t) {
-    return ThemeData(
+    final cached = _themeCache[t];
+    if (cached != null) return cached;
+    final mapped = ThemeData(
       useMaterial3: t.useMaterial3,
       platform: t.platform,
       visualDensity: VisualDensity(
@@ -198,6 +204,8 @@ class SMaterialUiBridge extends StatelessWidget {
         style: _buttonStyle(t.textButtonTheme.style),
       ),
     );
+    _themeCache[t] = mapped;
+    return mapped;
   }
 
   static ColorScheme _colorScheme(legacy.ColorScheme s) => ColorScheme(

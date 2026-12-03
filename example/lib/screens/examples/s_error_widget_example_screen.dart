@@ -10,113 +10,202 @@ class SErrorWidgetExampleScreen extends StatefulWidget {
 }
 
 class _SErrorWidgetExampleScreenState extends State<SErrorWidgetExampleScreen> {
-  int _selectedExample = 0;
+  int _retryCount = 0;
+  bool _useCustomTheme = false;
 
-  List<Map<String, dynamic>> get _examples => [
-        {
-          'title': 'With Retry',
-          'widget': const _RetryExample(),
-        },
-        {
-          'title': 'Error Code + Stack',
-          'widget': Builder(
-            builder: (context) => SErrorWidget(
-              headerText: 'Server Error',
-              exceptionText: 'Internal server error occurred.',
-              errorCode: 'ERR_500',
-              stackTrace:
-                  '#0      _handleRequest (server.dart:42)\n#1      Server.listen (server.dart:15)\n#2      main (main.dart:8)',
-              showCopyButton: true,
-              actions: [
-                TextButton.icon(
-                  onPressed: () {},
-                  icon: const Icon(Icons.bug_report),
-                  label: const Text('Report Bug'),
-                ),
-              ],
-            ),
-          ),
-        },
-        {
-          'title': 'Custom Colors',
-          'widget': Builder(
-            builder: (context) => SErrorWidget(
-              headerText: 'Connection Error',
-              exceptionText:
-                  'Unable to connect to the server. Please check your network.',
-              backgroundColor: Theme.of(context).colorScheme.error,
-              headerTextStyle: TextStyle(
-                color: Theme.of(context).colorScheme.onError,
-                fontWeight: FontWeight.bold,
-                fontSize: 24,
-              ),
-              exceptionTextStyle: TextStyle(
-                color: Theme.of(context).colorScheme.onError,
-                fontSize: 16,
-              ),
-            ),
-          ),
-        },
-        {
-          'title': 'Custom Icon',
-          'widget': Builder(
-            builder: (context) => SErrorWidget(
-              icon: Icon(
-                Icons.wifi_off_rounded,
-                size: 60,
-                color: Theme.of(context).colorScheme.onPrimary,
-              ),
-              headerText: 'Offline',
-              exceptionText: 'You are currently offline.',
-              backgroundColor: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        },
-      ];
+  void _onRetry() {
+    setState(() => _retryCount++);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Retry attempt #$_retryCount triggered'),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('SErrorWidget Example'),
       ),
-      body: Column(
+      body: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          // Example selector
-          Container(
-            height: 60,
-            color: Colors.grey[200],
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              itemCount: _examples.length,
-              itemBuilder: (context, index) {
-                final isSelected = _selectedExample == index;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: ChoiceChip(
-                    label: Text(_examples[index]['title'] as String),
-                    selected: isSelected,
-                    onSelected: (selected) {
-                      if (selected) {
-                        setState(() {
-                          _selectedExample = index;
-                        });
-                      }
-                    },
-                  ),
-                );
-              },
+          const _ErrorSectionHeader(
+            title: 'Basic Uses',
+            subtitle:
+                'Minimal error display with default warning icon, header, and exception text.',
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: const SErrorWidget(
+              headerText: 'Something Went Wrong',
+              exceptionText: 'Unable to load the requested resource.',
             ),
           ),
-
-          // Preview area
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey[300]!),
+          const SizedBox(height: 24),
+          const _ErrorSectionHeader(
+            title: 'Advanced Uses',
+            subtitle:
+                'Retry action, error code + expandable stack trace, copy button, custom styling, and unbounded ListView embedding.',
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          '1. Retry Action + Error Code + Stack Trace',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      Chip(label: Text('Retries: $_retryCount')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SErrorWidget(
+                      headerText: 'Server Error',
+                      errorCode: 'ERR_503',
+                      exceptionText:
+                          'The upstream service is temporarily unavailable. Tap Retry to try again.',
+                      stackTrace: '#0  ApiClient.fetch (api_client.dart:84)\n'
+                          '#1  FeedRepository.load (feed_repo.dart:41)\n'
+                          '#2  main (main.dart:12)',
+                      showCopyButton: true,
+                      onRetry: _onRetry,
+                      retryText: 'Retry Request',
+                      actions: [
+                        TextButton.icon(
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Diagnostic report sent'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.bug_report_outlined,
+                            color: Colors.white,
+                          ),
+                          label: const Text(
+                            'Report Issue',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              child: _examples[_selectedExample]['widget'] as Widget,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('2. Custom Icon & Color Palette'),
+                    subtitle: const Text(
+                      'Toggle between Error palette and Offline Primary palette',
+                    ),
+                    value: _useCustomTheme,
+                    onChanged: (v) => setState(() => _useCustomTheme = v),
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SErrorWidget(
+                      icon: Icon(
+                        _useCustomTheme
+                            ? Icons.wifi_off_rounded
+                            : Icons.cloud_off_rounded,
+                        size: 52,
+                        color: _useCustomTheme
+                            ? colorScheme.onPrimary
+                            : colorScheme.onError,
+                      ),
+                      headerText:
+                          _useCustomTheme ? 'Offline Mode' : 'Connection Lost',
+                      exceptionText: _useCustomTheme
+                          ? 'You are currently offline. Changes will sync once reconnected.'
+                          : 'Could not reach the server. Check your network connection.',
+                      backgroundColor: _useCustomTheme
+                          ? colorScheme.primary
+                          : colorScheme.error,
+                      headerTextStyle: TextStyle(
+                        color: _useCustomTheme
+                            ? colorScheme.onPrimary
+                            : colorScheme.onError,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 22,
+                      ),
+                      exceptionTextStyle: TextStyle(
+                        color: _useCustomTheme
+                            ? colorScheme.onPrimary
+                            : colorScheme.onError,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            '3. Unbounded ListView Safety Check',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Below, SErrorWidget is placed directly inside this scrollable ListView without a fixed-height parent to verify it never throws an unbounded-height layout error:',
+            style: TextStyle(
+              fontSize: 12,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SErrorWidget(
+              headerText: 'Embedded Safely in ListView',
+              exceptionText:
+                  'Renders cleanly with intrinsic height inside an unbounded vertical scroll view.',
+              backgroundColor: Colors.indigo.shade700,
+              headerTextStyle: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+              ),
+              exceptionTextStyle: const TextStyle(
+                color: Colors.white70,
+                fontSize: 14,
+              ),
+              onRetry: _onRetry,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.check_circle, color: colorScheme.primary),
+              title: const Text('Scrollable item below SErrorWidget'),
+              subtitle: const Text('Layout remains healthy with zero overflow'),
             ),
           ),
         ],
@@ -125,19 +214,32 @@ class _SErrorWidgetExampleScreenState extends State<SErrorWidgetExampleScreen> {
   }
 }
 
-class _RetryExample extends StatelessWidget {
-  const _RetryExample();
+class _ErrorSectionHeader extends StatelessWidget {
+  const _ErrorSectionHeader({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
-    return SErrorWidget(
-      headerText: 'Connection Failed',
-      exceptionText: 'Unable to reach the server.',
-      onRetry: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Retry initiated...')),
-        );
-      },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context)
+              .textTheme
+              .titleLarge
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+        ),
+      ],
     );
   }
 }

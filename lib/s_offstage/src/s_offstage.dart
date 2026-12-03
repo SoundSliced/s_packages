@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:s_packages/s_packages.dart';
 
@@ -272,13 +273,14 @@ class SOffstage extends StatefulWidget {
   State<SOffstage> createState() => _SOffstageState();
 }
 
-class _SOffstageState extends State<SOffstage>
-    with SingleTickerProviderStateMixin {
+class _SOffstageState extends State<SOffstage> {
   bool _actualOffstageState = false;
   bool _effectiveOffstage = false;
   bool _loaderOffstage = false;
   bool _showLoading = false;
-  AnimationController? _animationController;
+  Timer? _transitionDelayTimer;
+  Timer? _loadingDelayTimer;
+  int _transitionGeneration = 0;
 
   @override
   void initState() {
@@ -289,16 +291,16 @@ class _SOffstageState extends State<SOffstage>
     _showLoading =
         widget.isOffstage && widget.showLoadingAfter == Duration.zero;
 
-    // Initialize animation controller for tracking animation completion
-    _animationController = AnimationController(
-      duration: widget.fadeDuration,
-      vsync: this,
-    );
-
-    _animationController!.addStatusListener(_onAnimationStatusChanged);
-
-    if (!_shouldBeOffstage) {
-      _animationController!.value = 1.0;
+    if (widget.isOffstage && widget.showLoadingAfter > Duration.zero) {
+      final gen = _transitionGeneration;
+      _loadingDelayTimer = Timer(widget.showLoadingAfter, () {
+        if (!mounted || gen != _transitionGeneration || !widget.isOffstage) {
+          return;
+        }
+        setState(() {
+          _showLoading = true;
+        });
+      });
     }
   }
 
@@ -306,94 +308,105 @@ class _SOffstageState extends State<SOffstage>
 
   @override
   void dispose() {
-    _animationController?.removeStatusListener(_onAnimationStatusChanged);
-    _animationController?.dispose();
+    _transitionDelayTimer?.cancel();
+    _loadingDelayTimer?.cancel();
     super.dispose();
   }
 
-  void _onAnimationStatusChanged(AnimationStatus status) {
-    if (status == AnimationStatus.completed ||
-        status == AnimationStatus.dismissed) {
-      widget.onAnimationComplete?.call(_actualOffstageState);
-
-      if (status == AnimationStatus.dismissed) {
-        setState(() {
-          _effectiveOffstage = true;
-          _loaderOffstage = false;
-        });
-      } else if (status == AnimationStatus.completed) {
-        setState(() {
-          _effectiveOffstage = false;
-          _loaderOffstage = true;
-        });
-      }
+  /// Invokes a user callback outside the build phase so callers can safely
+  /// call `setState` on ancestors (e.g. from `onChanged` fired inside
+  /// `didUpdateWidget`).
+  void _invokeCallbackSafely(void Function(bool)? callback, bool value) {
+    if (callback == null) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) callback(value);
+      });
+    } else {
+      callback(value);
     }
+  }
+
+  void _onTransitionEnd() {
+    if (!mounted) return;
+    _invokeCallbackSafely(widget.onAnimationComplete, _actualOffstageState);
+
+    setState(() {
+      if (_actualOffstageState) {
+        _effectiveOffstage = true;
+        _loaderOffstage = false;
+      } else {
+        _effectiveOffstage = false;
+        _loaderOffstage = true;
+      }
+    });
   }
 
   @override
   void didUpdateWidget(SOffstage oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Update animation controller duration if it changed
-    if (oldWidget.fadeDuration != widget.fadeDuration) {
-      _animationController?.duration = widget.fadeDuration;
-    }
-
     // Trigger callback when offstage state changes
     final bool oldShouldBeOffstage = oldWidget.isOffstage;
     final bool newShouldBeOffstage = _shouldBeOffstage;
 
     if (oldShouldBeOffstage != newShouldBeOffstage) {
-      widget.onChanged?.call(newShouldBeOffstage);
+      final gen = ++_transitionGeneration;
+      _transitionDelayTimer?.cancel();
+      _transitionDelayTimer = null;
+      _loadingDelayTimer?.cancel();
+      _loadingDelayTimer = null;
+
+      _invokeCallbackSafely(widget.onChanged, newShouldBeOffstage);
 
       // Handle delays
       final delay = newShouldBeOffstage
           ? widget.delayBeforeHide
           : widget.delayBeforeShow;
 
-      void updateState() {
-        if (mounted) {
-          setState(() {
-            _actualOffstageState = newShouldBeOffstage;
-            _effectiveOffstage = false;
-            _loaderOffstage = false;
+      void applyTransition() {
+        if (!mounted || gen != _transitionGeneration) return;
+        setState(() {
+          _actualOffstageState = newShouldBeOffstage;
+          _effectiveOffstage = false;
+          _loaderOffstage = false;
+          if (!newShouldBeOffstage) {
+            _showLoading = false;
+          } else if (widget.showLoadingAfter <= Duration.zero) {
+            _showLoading = true;
+          }
+        });
+
+        if (newShouldBeOffstage && widget.showLoadingAfter > Duration.zero) {
+          _loadingDelayTimer = Timer(widget.showLoadingAfter, () {
+            if (!mounted ||
+                gen != _transitionGeneration ||
+                !widget.isOffstage) {
+              return;
+            }
+            setState(() {
+              _showLoading = true;
+            });
           });
-          _updateAnimation();
         }
       }
 
       if (delay > Duration.zero) {
-        Future.delayed(delay, updateState);
+        _transitionDelayTimer = Timer(delay, applyTransition);
       } else {
-        updateState();
+        applyTransition();
       }
-
-      // Handle conditional loading indicator
-      if (newShouldBeOffstage && widget.showLoadingAfter > Duration.zero) {
-        Future.delayed(widget.showLoadingAfter, () {
-          if (mounted && newShouldBeOffstage) {
-            setState(() {
-              _showLoading = true;
-            });
-          }
-        });
-      } else {
-        setState(() {
-          _showLoading = newShouldBeOffstage;
-        });
-      }
-    }
-  }
-
-  void _updateAnimation() {
-    if (_actualOffstageState) {
-      _animationController?.reverse();
-    } else {
-      _animationController?.forward();
     }
   }
 
   void _toggleVisibility() {
+    _transitionGeneration++;
+    _transitionDelayTimer?.cancel();
+    _transitionDelayTimer = null;
+    _loadingDelayTimer?.cancel();
+    _loadingDelayTimer = null;
+
     setState(() {
       _actualOffstageState = !_actualOffstageState;
       // If we are becoming visible (not offstage), we need to ensure effective offstage is false immediately
@@ -407,8 +420,7 @@ class _SOffstageState extends State<SOffstage>
         _showLoading = true;
       }
     });
-    _updateAnimation();
-    widget.onChanged?.call(_actualOffstageState);
+    _invokeCallbackSafely(widget.onChanged, _actualOffstageState);
   }
 
   @override
@@ -428,6 +440,7 @@ class _SOffstageState extends State<SOffstage>
           scaleCurve: widget.scaleCurve,
           slideDirection: widget.slideDirection,
           slideOffset: widget.slideOffset,
+          onEnd: _onTransitionEnd,
           child: widget.child,
         ),
 
@@ -469,9 +482,12 @@ class _SOffstageState extends State<SOffstage>
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    splashColor: Colors.blue.withValues(alpha: 0.1),
-                    highlightColor: Colors.blue.withValues(alpha: 0.1),
-                    hoverColor: Colors.blue.withValues(alpha: 0.08),
+                    splashColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.1),
+                    highlightColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.1),
+                    hoverColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(8),
                     onTap: _toggleVisibility,
                   ),
@@ -502,8 +518,8 @@ class _SOffstageState extends State<SOffstage>
     }
     return widget.loadingIndicator ??
         TickerFreeCircularProgressIndicator(
-          color: Colors.grey[700]!,
-          backgroundColor: Colors.grey[200],
+          color: Theme.of(context).colorScheme.primary,
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
         );
   }
 
@@ -514,12 +530,13 @@ class _SOffstageState extends State<SOffstage>
       return const SizedBox.shrink();
     }
 
+    final scheme = Theme.of(context).colorScheme;
     final button = Material(
       color: Colors.transparent,
       child: InkWell(
-        splashColor: Colors.blue.withValues(alpha: 0.1),
-        highlightColor: Colors.blue.withValues(alpha: 0.1),
-        hoverColor: Colors.blue.withValues(alpha: 0.08),
+        splashColor: scheme.primary.withValues(alpha: 0.1),
+        highlightColor: scheme.primary.withValues(alpha: 0.1),
+        hoverColor: scheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(20),
         onTap: _toggleVisibility,
         child: Padding(
@@ -528,7 +545,7 @@ class _SOffstageState extends State<SOffstage>
             _actualOffstageState ? Icons.visibility : Icons.visibility_off,
             color: _actualOffstageState
                 ? Colors.green.shade600
-                : Colors.red.shade900.withValues(alpha: 0.8),
+                : scheme.error.withValues(alpha: 0.85),
             size: 20,
           ),
         ),
@@ -572,6 +589,7 @@ class _TransitionContainer extends StatelessWidget {
   final Curve scaleCurve;
   final AxisDirection slideDirection;
   final double slideOffset;
+  final VoidCallback? onEnd;
 
   const _TransitionContainer({
     required this.offstage,
@@ -585,6 +603,7 @@ class _TransitionContainer extends StatelessWidget {
     required this.scaleCurve,
     required this.slideDirection,
     required this.slideOffset,
+    this.onEnd,
   });
 
   @override
@@ -604,6 +623,7 @@ class _TransitionContainer extends StatelessWidget {
           curve: opacityCurve,
           duration: fadeDuration,
           opacity: targetOpacity,
+          onEnd: onEnd,
           child: content,
         );
         break;
@@ -615,6 +635,7 @@ class _TransitionContainer extends StatelessWidget {
           scale: isVisible ? 1.0 : 0.0,
           duration: fadeDuration,
           curve: scaleCurve,
+          onEnd: onEnd,
           child: content,
         );
         break;
@@ -624,6 +645,7 @@ class _TransitionContainer extends StatelessWidget {
           scale: isVisible ? 1.0 : 0.97,
           duration: fadeDuration,
           curve: scaleCurve,
+          onEnd: onEnd,
           child: AnimatedOpacity(
             curve: opacityCurve,
             duration: fadeDuration,
@@ -640,6 +662,7 @@ class _TransitionContainer extends StatelessWidget {
               : _getSlideOffset(slideDirection, slideOffset),
           duration: fadeDuration,
           curve: scaleCurve,
+          onEnd: onEnd,
           child: AnimatedOpacity(
             curve: opacityCurve,
             duration: fadeDuration,
@@ -654,6 +677,7 @@ class _TransitionContainer extends StatelessWidget {
           turns: isVisible ? 0.0 : 0.05,
           duration: fadeDuration,
           curve: scaleCurve,
+          onEnd: onEnd,
           child: AnimatedOpacity(
             curve: opacityCurve,
             duration: fadeDuration,
@@ -696,13 +720,14 @@ class _DefaultHiddenContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Colors.blue.withValues(alpha: 0.1);
+    final scheme = Theme.of(context).colorScheme;
+    final color = scheme.primary.withValues(alpha: 0.1);
     return IgnorePointer(
       ignoring: !showRevealButton,
       child: Container(
         height: 55,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Material(
@@ -723,14 +748,14 @@ class _DefaultHiddenContent extends StatelessWidget {
                   if (showRevealButton)
                     Icon(
                       Icons.visibility,
-                      color: Colors.green.shade300,
+                      color: Colors.green.shade400,
                       size: 15,
                     ),
                   Flexible(
                     child: Text(
                       "Hidden Content",
                       style: TextStyle(
-                        color: Colors.grey.shade500,
+                        color: scheme.onSurfaceVariant,
                         fontSize: 12,
                         fontWeight: FontWeight.w400,
                         overflow: TextOverflow.ellipsis,

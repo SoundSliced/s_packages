@@ -1743,7 +1743,7 @@ class _SheetState extends State<_Sheet> with SingleTickerProviderStateMixin {
           break;
       }
 
-      final dismissingSheet = TweenAnimationBuilder<Offset>(
+      final dismissingSheet = STweenAnimationBuilder<Offset>(
         tween: Tween<Offset>(begin: Offset.zero, end: dismissOffset),
         duration: const Duration(milliseconds: 200),
         curve: Curves.fastEaseInToSlowEaseOut,

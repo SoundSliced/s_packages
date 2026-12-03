@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'client_interceptor.dart';
 import '../models/client_response.dart';
 
@@ -79,8 +81,7 @@ class AuthInterceptor extends ClientInterceptor {
 
       case AuthType.basic:
         if (username != null && password != null) {
-          final credentials = Uri.encodeComponent('$username:$password');
-          final encoded = Uri.encodeFull(credentials);
+          final encoded = base64Encode(utf8.encode('$username:$password'));
           headers['Authorization'] = 'Basic $encoded';
         }
         break;

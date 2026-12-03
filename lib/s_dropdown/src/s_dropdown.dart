@@ -272,6 +272,11 @@ class SDropdown extends StatefulWidget {
   /// Whether to request focus on initialization when useKeyboardNavigation is true
   final bool requestFocusOnInit;
 
+  /// Alignment of each item inside the expanded dropdown menu.
+  ///
+  /// Defaults to [Alignment.centerLeft].
+  final AlignmentGeometry itemAlignment;
+
   const SDropdown({
     super.key,
     required this.items,
@@ -304,6 +309,7 @@ class SDropdown extends StatefulWidget {
     this.canCloseOutsideBounds = true,
     this.enabled = true,
     this.alignment,
+    this.itemAlignment = Alignment.centerLeft,
     this.maxLines = 1,
     this.suffixIcon,
     this.clearButtonIcon,
@@ -340,6 +346,7 @@ class _SDropdownState extends State<SDropdown> {
   static int _menuLayerCounter = 0;
   final String _menuLayerId = 'sdropdown-menu-${++_menuLayerCounter}';
   bool _isMenuOpen = false;
+  bool _isRemovingOverlay = false;
   int _menuActivationOrder = 0;
   Size _menuButtonSize = Size.zero;
 
@@ -375,8 +382,6 @@ class _SDropdownState extends State<SDropdown> {
     if (!mounted) {
       return;
     }
-
-    setState(mutation);
 
     void run() {
       if (!mounted) {
@@ -532,6 +537,7 @@ class _SDropdownState extends State<SDropdown> {
 
     if (_isMenuOpen) {
       _isMenuOpen = false;
+      _isRemovingOverlay = false;
       OverlayInterleaveManager.unregisterLayer(_menuLayerId);
     }
 
@@ -610,7 +616,8 @@ class _SDropdownState extends State<SDropdown> {
                   boxShadow: hasFocus
                       ? [
                           BoxShadow(
-                            color: Colors.blue.shade600.withValues(alpha: 0.45),
+                            color: Theme.of(context).colorScheme.primary
+                                .withValues(alpha: 0.45),
                             blurRadius: 6 * effectiveScale,
                             spreadRadius: 0.5 * effectiveScale,
                           ),
@@ -619,7 +626,7 @@ class _SDropdownState extends State<SDropdown> {
                   border: Border.all(
                     width: (hasFocus ? 1 : 0.5) * effectiveScale,
                     color: hasFocus
-                        ? Colors.blue.shade600
+                        ? Theme.of(context).colorScheme.primary
                         : (widget.closedBorder?.top.color ??
                               Colors.transparent),
                   ),
@@ -804,19 +811,24 @@ class _SDropdownState extends State<SDropdown> {
   }
 
   Future<void> _removeOverlay() async {
-    if (!_isMenuOpen) {
+    if (!_isMenuOpen || _isRemovingOverlay) {
       return;
     }
+    _isRemovingOverlay = true;
 
     // Trigger reverse animation
     if (mounted) {
       _setStateSafely(() {
         _animationTrigger = false;
-      });
+      }, rebuildOverlay: true);
       // Wait for animation to complete
       await Future.delayed(const Duration(milliseconds: 200));
     }
 
+    if (!_isRemovingOverlay) {
+      return;
+    }
+    _isRemovingOverlay = false;
     _isMenuOpen = false;
     OverlayInterleaveManager.unregisterLayer(_menuLayerId);
 
@@ -1049,6 +1061,7 @@ class _SDropdownState extends State<SDropdown> {
       if (!_isExpanded) {
         _openFromController();
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           final int idx = _visibleOptions.indexWhere(
             (o) => o.originalIndex == originalIndex,
           );
@@ -1067,6 +1080,7 @@ class _SDropdownState extends State<SDropdown> {
     if (!_isExpanded) {
       _openFromController();
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _setStateSafely(() {
           _keyboardNavigationActive = true;
           _highlightedIndex = visibleIndex;
@@ -1092,6 +1106,7 @@ class _SDropdownState extends State<SDropdown> {
       if (!_isExpanded) {
         _openFromController();
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           final int idx = _visibleOptions.indexWhere((o) => o.value == value);
           if (idx != -1) {
             _setStateSafely(() {
@@ -1108,6 +1123,7 @@ class _SDropdownState extends State<SDropdown> {
     if (!_isExpanded) {
       _openFromController();
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _setStateSafely(() {
           _keyboardNavigationActive = true;
           _highlightedIndex = visibleIndex;
@@ -1250,36 +1266,48 @@ class _SDropdownState extends State<SDropdown> {
               ),
             ),
             const SizedBox(width: 8),
-            if (widget.showClearButton && _hasSelectedItem)
+            if (widget.showClearButton && _hasSelectedItem) ...[
               SInkButton(
                 isActive: widget.enabled,
+                isCircleButton: true,
                 tooltipMessage: 'Clear selection',
                 hitTestBehavior: HitTestBehavior.opaque,
                 onTap: (_) => _handleClearButtonTap(),
                 child: SizedBox(
-                  width: 28,
-                  height: 28,
+                  width: 22,
+                  height: 22,
                   child: Center(
                     child:
                         widget.clearButtonIcon ??
                         Icon(
                           Icons.close,
-                          size: 12,
+                          size: 13,
                           color: Theme.of(context).colorScheme.error,
                         ),
                   ),
                 ),
-              )
-            else
-              AnimatedRotation(
-                duration: const Duration(milliseconds: 200),
-                turns: _isExpanded ? 0.5 : 0.0,
-                child: _isExpanded
-                    ? (finalDecoration.expandedSuffixIcon ??
-                          const Icon(Icons.keyboard_arrow_down, size: 20))
-                    : (finalDecoration.closedSuffixIcon ??
-                          const Icon(Icons.keyboard_arrow_down, size: 20)),
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: SizedBox(
+                  width: 1,
+                  height: 14,
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.outlineVariant
+                        .withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+            ],
+            AnimatedRotation(
+              duration: const Duration(milliseconds: 200),
+              turns: _isExpanded ? 0.5 : 0.0,
+              child: _isExpanded
+                  ? (finalDecoration.expandedSuffixIcon ??
+                        const Icon(Icons.keyboard_arrow_down, size: 20))
+                  : (finalDecoration.closedSuffixIcon ??
+                        const Icon(Icons.keyboard_arrow_down, size: 20)),
+            ),
           ],
         ),
       ),
@@ -1339,8 +1367,10 @@ class _SDropdownState extends State<SDropdown> {
         showWhenUnlinked: false,
         offset: Offset(0, buttonSize.height + 4),
         child: STweenAnimationBuilder<double>(
-          key: ValueKey(_animationTrigger),
-          tween: Tween<double>(begin: 0.0, end: _animationTrigger ? 1.0 : 0.0),
+          tween: Tween<double>(
+            begin: _animationTrigger ? 0.0 : 1.0,
+            end: _animationTrigger ? 1.0 : 0.0,
+          ),
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
           builder: (context, animValue, child) {
@@ -1444,6 +1474,8 @@ class _SDropdownState extends State<SDropdown> {
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () => _selectItem(option.value),
                                 child: AnimatedContainer(
+                                  width: double.infinity,
+                                  alignment: widget.itemAlignment,
                                   duration: const Duration(milliseconds: 120),
                                   curve: Curves.easeOut,
                                   padding: finalDecoration.listItemPadding,
@@ -1457,6 +1489,10 @@ class _SDropdownState extends State<SDropdown> {
                                   ),
                                   child: Text(
                                     option.displayText,
+                                    textAlign: _resolveItemTextAlign(
+                                      widget.itemAlignment,
+                                      Directionality.of(context),
+                                    ),
                                     style: itemStyle.copyWith(
                                       fontWeight: isSelected || isHighlighted
                                           ? FontWeight.w600
@@ -1480,6 +1516,16 @@ class _SDropdownState extends State<SDropdown> {
         ),
       ),
     );
+  }
+
+  TextAlign _resolveItemTextAlign(
+    AlignmentGeometry alignment,
+    TextDirection direction,
+  ) {
+    final resolved = alignment.resolve(direction);
+    if (resolved.x < 0) return TextAlign.left;
+    if (resolved.x > 0) return TextAlign.right;
+    return TextAlign.center;
   }
 }
 
@@ -1516,6 +1562,7 @@ extension SDropdownExtension on SDropdown {
     bool? canCloseOutsideBounds,
     bool? enabled,
     AlignmentGeometry? alignment,
+    AlignmentGeometry? itemAlignment,
     int? maxLines,
     Widget? suffixIcon,
     Widget? clearButtonIcon,
@@ -1527,6 +1574,11 @@ extension SDropdownExtension on SDropdown {
     SDropdownDecoration? decoration,
     SDropdownController? controller,
     Object? tapRegionGroupId,
+    Color? headerExpandedColor,
+    String? selectedItemText,
+    List<String>? customItemsNamesDisplayed,
+    int? autoScrollMaxFrameDelay,
+    int? autoScrollEndOfFrameDelay,
     bool? useKeyboardNavigation,
     FocusNode? focusNode,
     bool? requestFocusOnInit,
@@ -1565,6 +1617,7 @@ extension SDropdownExtension on SDropdown {
           canCloseOutsideBounds ?? this.canCloseOutsideBounds,
       enabled: enabled ?? this.enabled,
       alignment: alignment ?? this.alignment,
+      itemAlignment: itemAlignment ?? this.itemAlignment,
       maxLines: maxLines ?? this.maxLines,
       suffixIcon: suffixIcon ?? this.suffixIcon,
       clearButtonIcon: clearButtonIcon ?? this.clearButtonIcon,
@@ -1578,9 +1631,14 @@ extension SDropdownExtension on SDropdown {
       decoration: decoration ?? this.decoration,
       controller: controller ?? this.controller,
       tapRegionGroupId: tapRegionGroupId ?? this.tapRegionGroupId,
-      headerExpandedColor: headerExpandedColor,
-      selectedItemText: selectedItemText,
-      customItemsNamesDisplayed: customItemsNamesDisplayed,
+      headerExpandedColor: headerExpandedColor ?? this.headerExpandedColor,
+      selectedItemText: selectedItemText ?? this.selectedItemText,
+      customItemsNamesDisplayed:
+          customItemsNamesDisplayed ?? this.customItemsNamesDisplayed,
+      autoScrollMaxFrameDelay:
+          autoScrollMaxFrameDelay ?? this.autoScrollMaxFrameDelay,
+      autoScrollEndOfFrameDelay:
+          autoScrollEndOfFrameDelay ?? this.autoScrollEndOfFrameDelay,
       useKeyboardNavigation:
           useKeyboardNavigation ?? this.useKeyboardNavigation,
       focusNode: focusNode ?? this.focusNode,

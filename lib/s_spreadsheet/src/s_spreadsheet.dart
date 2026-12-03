@@ -1,3 +1,7 @@
+import 'dart:async' show Timer;
+
+import '../../src/web_renderer_advisor.dart';
+
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart'
@@ -320,17 +324,17 @@ class SSpreadsheetHorizontalScrollButtons extends StatelessWidget {
             width: 30,
             height: 20,
             decoration: BoxDecoration(
-              color: Colors.blue.shade500.withValues(alpha: 0.5),
+              color: Theme.of(context).colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
-                color: Colors.blue.shade700.withValues(alpha: 0.5),
+                color: Theme.of(context).colorScheme.outlineVariant,
                 width: 0.5,
               ),
             ),
             alignment: Alignment.center,
             child: Icon(
               isLeft ? Icons.chevron_left : Icons.chevron_right,
-              color: Colors.blue.shade900,
+              color: Theme.of(context).colorScheme.onPrimaryContainer,
               size: 18,
             ),
           ),
@@ -559,23 +563,24 @@ class SSpreadsheetZoomControls extends StatelessWidget {
     required VoidCallback onTap,
     required String label,
   }) {
+    final scheme = Theme.of(context).colorScheme;
     final Widget content = switch (action) {
       SSpreadsheetZoomAction.zoomIn => Icon(
         Icons.add,
         size: 14,
-        color: Colors.blue.shade900,
+        color: scheme.onPrimaryContainer,
       ),
       SSpreadsheetZoomAction.zoomOut => Icon(
         Icons.remove,
         size: 14,
-        color: Colors.blue.shade900,
+        color: scheme.onPrimaryContainer,
       ),
       SSpreadsheetZoomAction.reset => Text(
         label,
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w600,
-          color: Colors.blue.shade900,
+          color: scheme.onPrimaryContainer,
         ),
       ),
     };
@@ -592,12 +597,9 @@ class SSpreadsheetZoomControls extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 30),
             padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
-              color: Colors.blue.shade500.withValues(alpha: 0.5),
+              color: scheme.primaryContainer,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: Colors.blue.shade700.withValues(alpha: 0.5),
-                width: 0.5,
-              ),
+              border: Border.all(color: scheme.outlineVariant, width: 0.5),
             ),
             alignment: Alignment.center,
             child: content,
@@ -1510,8 +1512,12 @@ class SSpreadsheetState extends State<SSpreadsheet> {
       return;
     }
 
-    // Switched from a caller-supplied controller to none: the owned one is
-    // made fresh below, so the old listener comes off with it.
+    // Switched from a caller-supplied controller to none: detach from the old
+    // caller-supplied controller before creating a fresh owned one below.
+    if (hadProvided) {
+      oldWidget.zoomController?.removeListener(_onZoomChanged);
+    }
+
     final needsFreshController =
         _ownedZoomController == null ||
         hadProvided ||
@@ -1527,6 +1533,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
       minZoom: widget.minZoom,
       maxZoom: widget.maxZoom,
     )..addListener(_onZoomChanged);
+    _appliedZoom = _ownedZoomController!.zoom;
   }
 
   /// Drops a controller this sheet created. A caller-supplied controller is
@@ -1647,6 +1654,8 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   // --- Keystroke / Focus management ---
   FocusNode? _keystrokeFocusNode;
   bool _ownsKeystrokeFocusNode = false;
+  Timer? _keystrokeHudTimer;
+  Map<Type, ShortcutActivator>? _cachedIntentActivatorMap;
 
   FocusNode get _effectiveKeystrokeFocusNode {
     assert(
@@ -1659,6 +1668,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   @override
   void initState() {
     super.initState();
+    SPackagesWebRenderer.debugAdviseSkwasm();
     _horizontalSyncGroup = SyncScrollControllerGroup();
     // Seed the pre-change factor so the very first anchored zoom has a
     // starting point to map the pointer's content position from.
@@ -1677,10 +1687,31 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   void didUpdateWidget(SSpreadsheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     _configureZoomController(oldWidget);
-    if (!widget.enableKeystrokes) return;
-    if (oldWidget.keystrokeFocusNode != widget.keystrokeFocusNode) {
+    if (oldWidget.includeDefaultKeystrokeShortcuts !=
+            widget.includeDefaultKeystrokeShortcuts ||
+        oldWidget.enableZoomGestures != widget.enableZoomGestures ||
+        oldWidget.zoomController != widget.zoomController ||
+        !identical(oldWidget.keystrokeShortcuts, widget.keystrokeShortcuts)) {
+      _cachedIntentActivatorMap = null;
+    }
+    if (!widget.enableKeystrokes) {
+      if (oldWidget.enableKeystrokes) {
+        _disposeKeystrokeFocusNode();
+      }
+      return;
+    }
+    if (!oldWidget.enableKeystrokes ||
+        oldWidget.keystrokeFocusNode != widget.keystrokeFocusNode) {
       _configureKeystrokeFocusNode(widget.keystrokeFocusNode);
     }
+  }
+
+  void _disposeKeystrokeFocusNode() {
+    if (_ownsKeystrokeFocusNode) {
+      _keystrokeFocusNode?.dispose();
+    }
+    _keystrokeFocusNode = null;
+    _ownsKeystrokeFocusNode = false;
   }
 
   void _configureKeystrokeFocusNode(FocusNode? provided) {
@@ -1706,13 +1737,13 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
   @override
   void dispose() {
+    _keystrokeHudTimer?.cancel();
+    _keystrokeHudTimer = null;
     _ownedVerticalIndexedController?.dispose();
     widget.zoomController?.removeListener(_onZoomChanged);
     _disposeOwnedZoomController();
     _horizontalSyncGroup.dispose();
-    if (_ownsKeystrokeFocusNode) {
-      _keystrokeFocusNode?.dispose();
-    }
+    _disposeKeystrokeFocusNode();
     super.dispose();
   }
 
@@ -2004,6 +2035,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     return isMac ? parts.join('') : parts.join('+');
   }
 
+  Map<Type, ShortcutActivator> get _intentActivatorMap =>
+      _cachedIntentActivatorMap ??= _buildIntentActivatorMap();
+
   /// Show the HUD overlay for the given intent type, then auto-dismiss.
   void _showKeystrokeHudForIntent(Type intentType, String shortcutLabel) {
     final hudBuilder = widget.keystrokeHudBuilder;
@@ -2021,9 +2055,13 @@ class SSpreadsheetState extends State<SSpreadsheet> {
       barrierColor: Colors.transparent,
       builder: () => hudBuilder(context, shortcutLabel, actionLabel),
     );
-    Future.delayed(widget.keystrokeHudDuration, () {
+    _keystrokeHudTimer?.cancel();
+    _keystrokeHudTimer = Timer(widget.keystrokeHudDuration, () {
+      _keystrokeHudTimer = null;
       Modal.dismissById(id);
-      if (mounted) _effectiveKeystrokeFocusNode.requestFocus();
+      if (mounted && widget.enableKeystrokes && _keystrokeFocusNode != null) {
+        _keystrokeFocusNode!.requestFocus();
+      }
     });
   }
 
@@ -2033,8 +2071,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
       if (widget.shouldPauseKeystrokes?.call() == true) return;
 
       // Show HUD if builder + labels are configured.
-      final activatorMap = _buildIntentActivatorMap();
-      final activator = activatorMap[intentType];
+      final activator = _intentActivatorMap[intentType];
       if (activator != null) {
         _showKeystrokeHudForIntent(
           intentType,

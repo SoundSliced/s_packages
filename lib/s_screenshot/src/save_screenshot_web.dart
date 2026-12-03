@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -20,6 +21,6 @@ Future<String> saveScreenshot(List<int> bytes, String fileName) async {
     anchor.remove();
     return fileName;
   } finally {
-    web.URL.revokeObjectURL(url);
+    Timer(const Duration(seconds: 1), () => web.URL.revokeObjectURL(url));
   }
 }

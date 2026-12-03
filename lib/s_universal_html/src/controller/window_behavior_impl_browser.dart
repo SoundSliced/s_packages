@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+
 import 'package:s_packages/s_universal_html/src/html.dart';
 import 'package:web/web.dart' as web;
 
@@ -48,76 +51,87 @@ HtmlDocument newHtmlDocument({required Window window, String? contentType}) {
 }
 
 Navigator newNavigator({required Window window}) {
-  final dynamic browserNavigator = web.window.navigator;
+  // Read navigator properties through typed js_interop instead of `dynamic`.
+  // Dynamic member access on JS values works under dart2js/DDC but throws
+  // `NoSuchMethodError` under dart2wasm (skwasm), and non-standard properties
+  // such as `deviceMemory` or `doNotTrack` may be missing in some browsers.
+  final JSObject nav = web.window.navigator;
 
-  String readString(dynamic value, String fallback) {
-    final s = value?.toString() ?? '';
+  JSAny? prop(String name) {
+    try {
+      final value = nav.getProperty<JSAny?>(name.toJS);
+      return value.isUndefinedOrNull ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? readRawString(String name) {
+    final value = prop(name);
+    if (value == null) return null;
+    if (value.isA<JSString>()) return (value as JSString).toDart;
+    return value.dartify()?.toString();
+  }
+
+  String readString(String name, String fallback) {
+    final s = readRawString(name) ?? '';
     return s.isEmpty ? fallback : s;
   }
 
-  bool? readBool(dynamic value) {
-    if (value is bool) return value;
+  bool? readBool(String name) {
+    final value = prop(name);
     if (value == null) return null;
-    final s = value.toString().toLowerCase();
+    if (value.isA<JSBoolean>()) return (value as JSBoolean).toDart;
+    final s = value.dartify()?.toString().toLowerCase();
     if (s == 'true') return true;
     if (s == 'false') return false;
     return null;
   }
 
-  int? readInt(dynamic value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
+  num? readNum(String name) {
+    final value = prop(name);
     if (value == null) return null;
-    return int.tryParse(value.toString());
+    if (value.isA<JSNumber>()) return (value as JSNumber).toDartDouble;
+    return num.tryParse(value.dartify()?.toString() ?? '');
   }
 
-  num? readNum(dynamic value) {
-    if (value is num) return value;
-    if (value == null) return null;
-    return num.tryParse(value.toString());
-  }
+  int? readInt(String name) => readNum(name)?.toInt();
 
-  List<String> readLanguages(dynamic value) {
-    if (value is Iterable) {
-      return value
-          .map((e) => e.toString())
+  List<String> readLanguages() {
+    final value = prop('languages');
+    if (value == null) return const <String>[];
+    if (value.isA<JSArray>()) {
+      return (value as JSArray<JSAny?>).toDart
+          .map((e) => e.dartify()?.toString() ?? '')
           .where((e) => e.trim().isNotEmpty)
           .toList();
     }
-
-    final raw = value?.toString().trim();
-    if (raw == null || raw.isEmpty || raw == '[object Array]') {
-      return const <String>[];
-    }
-
-    if (raw.contains(',')) {
-      return raw
-          .split(',')
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
-    }
-
-    return <String>[raw];
+    final raw = value.dartify()?.toString().trim() ?? '';
+    if (raw.isEmpty) return const <String>[];
+    return raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
 
   return Navigator.internal(
     internalWindow: window,
-    deviceMemory: readNum(browserNavigator.deviceMemory),
-    appCodeName: readString(browserNavigator.appCodeName, ''),
-    appName: readString(browserNavigator.appName, 'Netscape'),
-    appVersion: readString(browserNavigator.appVersion, '5.0'),
-    platform: readString(browserNavigator.platform, 'Win32'),
-    product: readString(browserNavigator.product, 'Gecko'),
-    productSub: readString(browserNavigator.productSub, '20030107'),
-    cookieEnabled: readBool(browserNavigator.cookieEnabled),
-    languages: readLanguages(browserNavigator.languages),
-    onLine: readBool(browserNavigator.onLine),
-    userAgent: readString(browserNavigator.userAgent, '-'),
-    vendor: readString(browserNavigator.vendor, '-'),
-    vendorSub: readString(browserNavigator.vendorSub, ''),
-    doNotTrack: browserNavigator.doNotTrack?.toString(),
-    maxTouchPoints: readInt(browserNavigator.maxTouchPoints),
+    deviceMemory: readNum('deviceMemory'),
+    appCodeName: readString('appCodeName', ''),
+    appName: readString('appName', 'Netscape'),
+    appVersion: readString('appVersion', '5.0'),
+    platform: readString('platform', 'Win32'),
+    product: readString('product', 'Gecko'),
+    productSub: readString('productSub', '20030107'),
+    cookieEnabled: readBool('cookieEnabled'),
+    languages: readLanguages(),
+    onLine: readBool('onLine'),
+    userAgent: readString('userAgent', '-'),
+    vendor: readString('vendor', '-'),
+    vendorSub: readString('vendorSub', ''),
+    doNotTrack: readRawString('doNotTrack'),
+    maxTouchPoints: readInt('maxTouchPoints'),
   );
 }
 

@@ -1,0 +1,7 @@
+name = "swebview-cors-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Optional: restrict which web origins may call this proxy.
+# [vars]
+# ALLOWED_ORIGINS = "https://your-app.example.com,http://localhost:8080"

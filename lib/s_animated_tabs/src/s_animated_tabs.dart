@@ -167,6 +167,14 @@ class _SAnimatedTabsState extends State<SAnimatedTabs> {
     _selectedIndex = widget.initialIndex;
   }
 
+  @override
+  void didUpdateWidget(covariant SAnimatedTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex >= widget.tabTitles.length) {
+      _selectedIndex = widget.tabTitles.length - 1;
+    }
+  }
+
   _AnimationCurves _getAnimationCurves() {
     switch (widget.animationStyle) {
       case TabAnimationStyle.smooth:
@@ -197,7 +205,7 @@ class _SAnimatedTabsState extends State<SAnimatedTabs> {
     super.dispose();
   }
 
-  void _selectTab(int index) async {
+  void _selectTab(int index) {
     if (index == _selectedIndex) return;
 
     if (widget.enableHapticFeedback) {
@@ -324,19 +332,48 @@ class _SAnimatedTabsState extends State<SAnimatedTabs> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final availableWidth =
-              constraints.maxWidth - widget.padding.horizontal;
-          final tabWidth = availableWidth / tabCount;
+          final tabWidth = constraints.maxWidth / tabCount;
           final indicatorLeft = _selectedIndex * tabWidth;
 
           // Get animation curves based on style
           final curves = _getAnimationCurves();
+
+          final tabsRow = Positioned.fill(
+            child: Row(
+              children: List.generate(tabCount, (index) {
+                final isSelected = index == _selectedIndex;
+                final icon =
+                    widget.tabIcons != null && index < widget.tabIcons!.length
+                    ? widget.tabIcons![index]
+                    : null;
+                final badge =
+                    widget.tabBadges != null && index < widget.tabBadges!.length
+                    ? widget.tabBadges![index]
+                    : null;
+
+                return Expanded(
+                  child: _EnhancedTabButton(
+                    isSelected: isSelected,
+                    title: widget.tabTitles[index],
+                    icon: icon,
+                    badge: badge,
+                    activeStyle: activeTextStyle,
+                    inactiveStyle: inactiveTextStyle,
+                    animationDuration: widget.animationDuration,
+                    animationCurve: widget.animationCurve,
+                    onTap: () => _selectTab(index),
+                  ),
+                );
+              }),
+            ),
+          );
 
           return STweenAnimationBuilder<double>(
             key: ValueKey(_animationKey),
             tween: Tween<double>(begin: 0.0, end: 1.0),
             duration: widget.animationDuration,
             curve: curves.scaleCurve,
+            child: tabsRow,
             builder: (context, animationProgress, child) {
               // Scale animation: 70% of total duration (0.0 - 0.7)
               final scaleProgress = (animationProgress * 1.428).clamp(0.0, 1.0);
@@ -352,73 +389,44 @@ class _SAnimatedTabsState extends State<SAnimatedTabs> {
                     top: 0,
                     bottom: 0,
                     width: tabWidth,
-                    child: Transform.scale(
-                      scale: scale,
-                      child: Container(
-                        margin: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: tabColors.activeIndicator,
-                          borderRadius: BorderRadius.circular(
-                            widget.borderRadius - 2,
+                    child: RepaintBoundary(
+                      child: Transform.scale(
+                        scale: scale,
+                        child: Container(
+                          margin: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: tabColors.activeIndicator,
+                            borderRadius: BorderRadius.circular(
+                              widget.borderRadius - 2,
+                            ),
+                            boxShadow: [
+                              // Primary shadow for depth
+                              BoxShadow(
+                                color: tabColors.activeIndicator.withValues(
+                                  alpha: 0.25 * scale,
+                                ),
+                                blurRadius: 6 * scale,
+                                offset: Offset(0, 2 * scale),
+                                spreadRadius: 0,
+                              ),
+                              // Secondary shadow for softness
+                              BoxShadow(
+                                color: tabColors.activeIndicator.withValues(
+                                  alpha: 0.12 * scale,
+                                ),
+                                blurRadius: 12 * scale,
+                                offset: Offset(0, 4 * scale),
+                                spreadRadius: 0,
+                              ),
+                            ],
                           ),
-                          boxShadow: [
-                            // Primary shadow for depth
-                            BoxShadow(
-                              color: tabColors.activeIndicator.withValues(
-                                alpha: 0.25 * scale,
-                              ),
-                              blurRadius: 6 * scale,
-                              offset: Offset(0, 2 * scale),
-                              spreadRadius: 0,
-                            ),
-                            // Secondary shadow for softness
-                            BoxShadow(
-                              color: tabColors.activeIndicator.withValues(
-                                alpha: 0.12 * scale,
-                              ),
-                              blurRadius: 12 * scale,
-                              offset: Offset(0, 4 * scale),
-                              spreadRadius: 0,
-                            ),
-                          ],
                         ),
                       ),
                     ),
                   ),
 
-                  // Enhanced tab buttons with improved animations - positioned explicitly on top
-                  Positioned.fill(
-                    child: Row(
-                      children: List.generate(tabCount, (index) {
-                        final isSelected = index == _selectedIndex;
-                        final icon =
-                            widget.tabIcons != null &&
-                                index < widget.tabIcons!.length
-                            ? widget.tabIcons![index]
-                            : null;
-                        final badge =
-                            widget.tabBadges != null &&
-                                index < widget.tabBadges!.length
-                            ? widget.tabBadges![index]
-                            : null;
-
-                        return Expanded(
-                          child: _EnhancedTabButton(
-                            isSelected: isSelected,
-                            title: widget.tabTitles[index],
-                            icon: icon,
-                            badge: badge,
-                            activeStyle: activeTextStyle,
-                            inactiveStyle: inactiveTextStyle,
-                            animationDuration: widget.animationDuration,
-                            animationCurve: widget.animationCurve,
-                            textFadeValue: 1.0, // Always full opacity for text
-                            onTap: () => _selectTab(index),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
+                  // Enhanced tab buttons passed via child so they do not rebuild every frame
+                  ?child,
                 ],
               );
             },
@@ -439,7 +447,6 @@ class _EnhancedTabButton extends StatefulWidget {
   final TextStyle inactiveStyle;
   final Duration animationDuration;
   final Curve animationCurve;
-  final double textFadeValue;
   final VoidCallback onTap;
 
   const _EnhancedTabButton({
@@ -451,7 +458,6 @@ class _EnhancedTabButton extends StatefulWidget {
     required this.inactiveStyle,
     required this.animationDuration,
     required this.animationCurve,
-    required this.textFadeValue,
     required this.onTap,
   });
 
@@ -500,70 +506,59 @@ class _EnhancedTabButtonState extends State<_EnhancedTabButton> {
                     ),
                   )
                 : null,
-            child: AnimatedOpacity(
+            child: AnimatedDefaultTextStyle(
               duration: widget.animationDuration,
-              opacity: widget.textFadeValue,
-              child: AnimatedDefaultTextStyle(
-                duration: widget.animationDuration,
-                curve: widget.animationCurve,
-                style: widget.isSelected
-                    ? widget.activeStyle
-                    : widget.inactiveStyle,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (widget.icon != null) ...[
-                      Icon(
-                        widget.icon,
-                        size: 16,
-                        color: widget.isSelected
-                            ? widget.activeStyle.color
-                            : widget.inactiveStyle.color,
+              curve: widget.animationCurve,
+              style: widget.isSelected
+                  ? widget.activeStyle
+                  : widget.inactiveStyle,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 16,
+                      color: widget.isSelected
+                          ? widget.activeStyle.color
+                          : widget.inactiveStyle.color,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      widget.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (widget.badge != null && widget.badge!.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
                       ),
-                      const SizedBox(width: 4),
-                    ],
-                    Flexible(
+                      decoration: BoxDecoration(
+                        color: widget.isSelected
+                            ? Colors.white.withValues(alpha: 0.3)
+                            : Colors.red,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                       child: Text(
-                        widget.title,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: widget.isSelected
-                            ? TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                inherit: false,
-                              )
-                            : null,
+                        widget.badge!,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                          inherit: false,
+                        ),
                       ),
                     ),
-                    if (widget.badge != null && widget.badge!.isNotEmpty) ...[
-                      const SizedBox(width: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: widget.isSelected
-                              ? Colors.white.withValues(alpha: 0.3)
-                              : Colors.red,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          widget.badge!,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                            inherit: false,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
           ),

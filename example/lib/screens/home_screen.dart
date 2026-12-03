@@ -141,6 +141,11 @@ class _HomeScreenState extends State<HomeScreen> {
       category: 'UI Components',
     ),
     PackageInfo(
+      name: 's_material_ui_bridge',
+      description: 'Legacy Material theme bridge for material_ui',
+      category: 'Utilities',
+    ),
+    PackageInfo(
       name: 's_metar',
       description: 'METAR & TAF parser and fetcher',
       category: 'Networking',
@@ -169,6 +174,16 @@ class _HomeScreenState extends State<HomeScreen> {
       name: 's_standby',
       description: 'Standby state widget',
       category: 'UI Components',
+    ),
+    PackageInfo(
+      name: 's_switcher',
+      description: 'Increment/decrement value switcher widget',
+      category: 'UI Components',
+    ),
+    PackageInfo(
+      name: 's_sync_scroll_controller',
+      description: 'Synchronized multi-scroll controller group',
+      category: 'Lists',
     ),
     PackageInfo(
       name: 's_time',
@@ -264,7 +279,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('S Packages Examples'),
+        title: Text(
+          'S Packages Examples (${_packages.where((p) => PackageExamplesRegistry.hasExample(p.name)).length})',
+        ),
         elevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(60),
@@ -326,9 +343,18 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 // Stats banner
                 Builder(builder: (context) {
-                  final examplesCount =
-                      PackageExamplesRegistry.getAvailableExamples().length;
+                  final examplesCount = _packages
+                      .where(
+                        (pkg) => PackageExamplesRegistry.hasExample(pkg.name),
+                      )
+                      .length;
                   final totalPackages = _packages.length;
+                  final visibleExamplesCount = _filteredPackages
+                      .where(
+                        (pkg) => PackageExamplesRegistry.hasExample(pkg.name),
+                      )
+                      .length;
+                  final isSearching = _searchQuery.trim().isNotEmpty;
 
                   return Container(
                     margin: const EdgeInsets.all(16),
@@ -359,7 +385,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '$examplesCount Examples Available',
+                                isSearching
+                                    ? '$visibleExamplesCount of $examplesCount Examples Shown'
+                                    : '$examplesCount Examples Available',
                                 style: Theme.of(context)
                                     .textTheme
                                     .titleMedium

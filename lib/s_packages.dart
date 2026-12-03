@@ -47,6 +47,7 @@ export 'states_rebuilder_extended/states_rebuilder_extended.dart';
 export 'ticker_free_circular_progress_indicator/ticker_free_circular_progress_indicator.dart';
 export 'week_calendar/week_calendar.dart';
 export 's_material_ui_bridge/s_material_ui_bridge.dart';
+export 'src/web_renderer_advisor.dart';
 
 export 'package:flutter/services.dart';
 

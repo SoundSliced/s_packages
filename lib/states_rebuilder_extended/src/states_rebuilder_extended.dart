@@ -32,14 +32,8 @@ class _StaticBuilderWidgets {
   static const emptyWidget = SizedBox.shrink();
   static const errorTextStyle = TextStyle(color: Colors.red);
 
-  static final Map<String, Widget> _errorWidgetCache = <String, Widget>{};
-
   static Widget getErrorWidget(dynamic error) {
-    final errorString = 'Error: $error';
-    return _errorWidgetCache.putIfAbsent(
-      errorString,
-      () => Text(errorString, style: errorTextStyle),
-    );
+    return Text('Error: $error', style: errorTextStyle);
   }
 }
 
@@ -136,12 +130,18 @@ extension StateRebuilderExtension<T extends Object> on Injected<T?> {
     String? debugPrintWhenRebuild,
     String? tag,
   }) {
-    SideEffects<T?>? sideEffects = SideEffects<T?>(
-      initState: initState,
-      onSetState: onSetState,
-      onAfterBuild: onAfterBuild,
-      dispose: dispose,
-    );
+    SideEffects<T?>? sideEffects;
+    if (initState != null ||
+        onSetState != null ||
+        onAfterBuild != null ||
+        dispose != null) {
+      sideEffects = SideEffects<T?>(
+        initState: initState,
+        onSetState: onSetState,
+        onAfterBuild: onAfterBuild,
+        dispose: dispose,
+      );
+    }
 
     return OnBuilder<T?>(
       listenTo: this,
@@ -319,12 +319,13 @@ extension InjectedListenerExtension on Injected<dynamic> {
   /// Registers a zero-rebuild listener.  The callback is called on every
   /// `notify()` but does **not** cause `OnBuilder` widgets to rebuild.
   void addListener(VoidCallback listener) {
-    _disposers[this] ??= <VoidCallback, VoidCallback>{};
+    final map = _disposers[this] ??= <VoidCallback, VoidCallback>{};
+    map[listener]?.call();
     final disposer = addObserver(
       listener: (_) => listener(),
       isSideEffects: true,
     );
-    _disposers[this]![listener] = disposer;
+    map[listener] = disposer;
   }
 
   /// Removes a previously registered listener.
@@ -478,6 +479,11 @@ extension MultipleStateRebuilderExtension on List<Injected<dynamic>> {
     String? tag,
   }) {
     final observables = this;
+    // OnBuilder asserts it has at least one observable; with nothing to
+    // listen to, just build once.
+    if (observables.isEmpty) {
+      return Builder(builder: (_) => builder());
+    }
     SideEffects<dynamic>? sideEffects;
     if (initState != null || onAfterBuild != null || dispose != null) {
       sideEffects = SideEffects<dynamic>(
@@ -519,6 +525,9 @@ extension MultipleStateRebuilderExtension on List<Injected<dynamic>> {
     String? tag,
   }) {
     final observables = this;
+    if (observables.isEmpty) {
+      return Builder(builder: (_) => builder(const <SnapState<dynamic>>[]));
+    }
     SideEffects<dynamic>? sideEffects;
     if (initState != null || onAfterBuild != null || dispose != null) {
       sideEffects = SideEffects<dynamic>(
@@ -565,11 +574,17 @@ extension MultipleStateRebuilderExtension on List<Injected<dynamic>> {
     String? tag,
   }) {
     final observables = this;
-    SideEffects<dynamic>? sideEffects = SideEffects<dynamic>(
-      initState: initState,
-      onAfterBuild: onAfterBuild,
-      dispose: dispose,
-    );
+    if (observables.isEmpty) {
+      return Builder(builder: (_) => builder(const <dynamic>[]));
+    }
+    SideEffects<dynamic>? sideEffects;
+    if (initState != null || onAfterBuild != null || dispose != null) {
+      sideEffects = SideEffects<dynamic>(
+        initState: initState,
+        onAfterBuild: onAfterBuild,
+        dispose: dispose,
+      );
+    }
     return OnBuilder<dynamic>(
       listenToMany: observables,
       sideEffects: sideEffects,
@@ -593,13 +608,11 @@ extension MultipleStateRebuilderExtension on List<Injected<dynamic>> {
         if (states.any((s) => s.isWaiting)) {
           return onWaiting?.call() ?? _StaticBuilderWidgets.waitingWidget;
         }
-        final errorState = states.firstWhere(
-          (s) => s.hasError,
-          orElse: () => states.first,
-        );
-        if (errorState.hasError) {
-          return onError?.call(errorState.snapError) ??
-              _StaticBuilderWidgets.getErrorWidget(errorState.snapError);
+        for (final s in states) {
+          if (s.hasError) {
+            return onError?.call(s.snapError) ??
+                _StaticBuilderWidgets.getErrorWidget(s.snapError);
+          }
         }
         final dataList = <dynamic>[];
         for (final s in states) {

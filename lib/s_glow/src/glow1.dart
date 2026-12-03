@@ -63,40 +63,33 @@ class Glow1 extends StatefulWidget {
 }
 
 class _Glow1State extends State<Glow1> {
-  double _animationValue = 0.0;
-  bool _isAnimating = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isEnabled) {
-      _startAnimation();
-    }
-  }
+  int _animationKey = 0;
+  Timer? _repeatTimer;
 
   @override
   void didUpdateWidget(Glow1 oldWidget) {
     super.didUpdateWidget(oldWidget);
 
     if (widget.isEnabled != oldWidget.isEnabled) {
+      _repeatTimer?.cancel();
+      _repeatTimer = null;
       if (widget.isEnabled) {
-        _startAnimation();
-      } else {
-        setState(() {
-          _isAnimating = false;
-          _animationValue = 0.0;
-        });
+        _animationKey++;
       }
+    } else if (widget.isEnabled &&
+        (widget.repeatAnimation != oldWidget.repeatAnimation ||
+            widget.animationDuration != oldWidget.animationDuration ||
+            widget.animationCurve != oldWidget.animationCurve)) {
+      _repeatTimer?.cancel();
+      _repeatTimer = null;
+      _animationKey++;
     }
   }
 
-  void _startAnimation() {
-    if (!_isAnimating && mounted) {
-      setState(() {
-        _isAnimating = true;
-        _animationValue = 1.0;
-      });
-    }
+  @override
+  void dispose() {
+    _repeatTimer?.cancel();
+    super.dispose();
   }
 
   void _onAnimationEnd() {
@@ -104,54 +97,50 @@ class _Glow1State extends State<Glow1> {
     widget.onAnimationComplete?.call();
 
     if (widget.repeatAnimation && widget.isEnabled) {
-      // Restart animation after a brief delay
-      Future.delayed(const Duration(milliseconds: 200), () {
+      _repeatTimer?.cancel();
+      _repeatTimer = Timer(const Duration(milliseconds: 200), () {
         if (mounted && widget.isEnabled) {
           setState(() {
-            _animationValue = 0.0;
-          });
-          // Trigger restart
-          Future.microtask(() {
-            if (mounted && widget.isEnabled) {
-              setState(() {
-                _animationValue = 1.0;
-              });
-            }
+            _animationKey++;
           });
         }
-      });
-    } else {
-      setState(() {
-        _isAnimating = false;
       });
     }
   }
 
   double _calculateScale(double t) {
     // Breathing effect: go up then back down
+    final double scale;
     if (t < 0.5) {
-      return widget.startScaleRadius +
+      scale =
+          widget.startScaleRadius +
           (widget.endScaleRadius - widget.startScaleRadius) * (t * 2);
     } else {
-      return widget.endScaleRadius -
+      scale =
+          widget.endScaleRadius -
           (widget.endScaleRadius - widget.startScaleRadius) * ((t - 0.5) * 2);
     }
+    return scale < 0.0 ? 0.0 : scale;
   }
 
   double _calculateOpacity(double t) {
-    // Fade in, peak, then fade out
-    if (t < 0.2) {
-      return (widget.opacity * 0.3) * (t / 0.2);
-    } else if (t < 0.5) {
-      double localT = (t - 0.2) / 0.3;
-      return widget.opacity * 0.3 + (widget.opacity * 0.7) * localT;
-    } else if (t < 0.75) {
-      double localT = (t - 0.5) / 0.25;
-      return widget.opacity - (widget.opacity * 0.3) * localT;
+    // Fade in, peak, then fade out; clamp to [0.0, 1.0] for overshoot curves
+    // such as Curves.elasticOut or Curves.easeInOutBack.
+    final clampedT = t.clamp(0.0, 1.0);
+    final double rawOpacity;
+    if (clampedT < 0.2) {
+      rawOpacity = (widget.opacity * 0.3) * (clampedT / 0.2);
+    } else if (clampedT < 0.5) {
+      final localT = (clampedT - 0.2) / 0.3;
+      rawOpacity = widget.opacity * 0.3 + (widget.opacity * 0.7) * localT;
+    } else if (clampedT < 0.75) {
+      final localT = (clampedT - 0.5) / 0.25;
+      rawOpacity = widget.opacity - (widget.opacity * 0.3) * localT;
     } else {
-      double localT = (t - 0.75) / 0.25;
-      return widget.opacity * 0.7 * (1.0 - localT);
+      final localT = (clampedT - 0.75) / 0.25;
+      rawOpacity = widget.opacity * 0.7 * (1.0 - localT);
     }
+    return rawOpacity.clamp(0.0, 1.0);
   }
 
   @override
@@ -160,68 +149,76 @@ class _Glow1State extends State<Glow1> {
       return widget.child;
     }
 
-    return STweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.0, end: _animationValue),
-      duration: widget.animationDuration,
-      curve: Curves.easeInOut,
-      onEnd: _onAnimationEnd,
-      autoRepeat: widget.repeatAnimation,
-      builder: (context, value, child) {
-        final scale = _calculateScale(value);
-        final opacity = _calculateOpacity(value);
+    final effectiveGlowColor =
+        widget.color ?? Theme.of(context).colorScheme.primary;
+    final effectiveBorderRadius =
+        widget.borderRadius ?? BorderRadius.circular(12);
 
-        return SizedBox.fromSize(
-          size: null,
-          child: Stack(
-            fit: StackFit.passthrough,
-            clipBehavior: Clip.hardEdge,
-            children: [
-              widget.child,
-              Positioned.fill(
-                child: IgnorePointer(
-                  ignoring: true,
-                  child: Align(
-                    alignment: widget.alignment,
-                    child: Transform.scale(
-                      scaleX: scale * 1.1,
-                      scaleY: scale * 1.13,
-                      alignment: Alignment.center,
-                      child: Opacity(
-                        opacity: opacity,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: widget.gradient == null
-                                ? (widget.color ?? Colors.blue.shade400)
-                                : null,
-                            gradient: widget.gradient,
-                            borderRadius:
-                                widget.borderRadius ??
-                                BorderRadius.circular(12),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (widget.color ?? Colors.blue.shade400)
-                                    .withValues(alpha: opacity * 0.8),
-                                blurRadius: 8.0,
-                                spreadRadius: 2.0,
-                              ),
-                              BoxShadow(
-                                color: (widget.color ?? Colors.blue.shade400)
-                                    .withValues(alpha: opacity * 0.4),
-                                blurRadius: 16.0,
-                                spreadRadius: 4.0,
-                              ),
-                            ],
+    return RepaintBoundary(
+      child: STweenAnimationBuilder<double>(
+        animationKey: _animationKey,
+        tween: Tween<double>(begin: 0.0, end: 1.0),
+        duration: widget.animationDuration,
+        curve: widget.animationCurve,
+        onEnd: _onAnimationEnd,
+        child: widget.child,
+        builder: (context, value, child) {
+          final scale = _calculateScale(value);
+          final opacity = _calculateOpacity(value);
+
+          return SizedBox.fromSize(
+            size: null,
+            child: Stack(
+              fit: StackFit.passthrough,
+              clipBehavior: Clip.hardEdge,
+              children: [
+                ?child,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: true,
+                    child: Align(
+                      alignment: widget.alignment,
+                      child: Transform.scale(
+                        scaleX: scale * 1.1,
+                        scaleY: scale * 1.13,
+                        alignment: Alignment.center,
+                        child: Opacity(
+                          opacity: opacity,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: widget.gradient == null
+                                  ? effectiveGlowColor
+                                  : null,
+                              gradient: widget.gradient,
+                              borderRadius: effectiveBorderRadius,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: effectiveGlowColor.withValues(
+                                    alpha: opacity * 0.8,
+                                  ),
+                                  blurRadius: 8.0,
+                                  spreadRadius: 2.0,
+                                ),
+                                BoxShadow(
+                                  color: effectiveGlowColor.withValues(
+                                    alpha: opacity * 0.4,
+                                  ),
+                                  blurRadius: 16.0,
+                                  spreadRadius: 4.0,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

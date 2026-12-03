@@ -44,6 +44,7 @@ _LifecycleInvoker<T>? _toLifecycleInvoker<T>(Function? callback) {
 class _SignalMetadata<T> {
   _SignalMetadata({
     this.initialValue,
+    this.hasInitialValue = false,
     this.onInit,
     this.onValueUpdated,
     this.onAfterBuild,
@@ -53,6 +54,7 @@ class _SignalMetadata<T> {
   }) : onValueUpdatedInvoker = _toLifecycleInvoker<T>(onValueUpdated);
 
   final T? initialValue;
+  final bool hasInitialValue;
   final Function? onInit;
   final Function? onValueUpdated;
   final _LifecycleInvoker<T>? onValueUpdatedInvoker;
@@ -128,7 +130,7 @@ extension SignalNotifyExtension<T> on Signal<T> {
   /// ```
   void reset() {
     final metadata = _getSignalMetadata(this);
-    if (metadata != null && metadata.initialValue != null) {
+    if (metadata != null && metadata.hasInitialValue) {
       value = metadata.initialValue as T;
     }
   }

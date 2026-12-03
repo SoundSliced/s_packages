@@ -52,8 +52,12 @@ class SScreenshot {
       ),
     );
     final boundary = RenderRepaintBoundary();
+    final flutterView =
+        View.maybeOf(context) ??
+        WidgetsBinding.instance.platformDispatcher.implicitView ??
+        WidgetsBinding.instance.platformDispatcher.views.first;
     final view = RenderView(
-      view: View.of(context),
+      view: flutterView,
       configuration: ViewConfiguration(
         logicalConstraints: BoxConstraints.tight(logicalSize),
         physicalConstraints: BoxConstraints.tight(logicalSize),
@@ -67,10 +71,18 @@ class SScreenshot {
     RenderObjectToWidgetElement<RenderBox>? element;
     try {
       view.prepareInitialFrame();
+      final mediaQueryData =
+          MediaQuery.maybeOf(context)?.copyWith(size: logicalSize) ??
+          MediaQueryData.fromView(flutterView).copyWith(
+            size: logicalSize,
+            devicePixelRatio:
+                MediaQuery.maybeDevicePixelRatioOf(context) ??
+                flutterView.devicePixelRatio,
+          );
       final content = InheritedTheme.captureAll(
         context,
         MediaQuery(
-          data: MediaQuery.of(context).copyWith(size: logicalSize),
+          data: mediaQueryData,
           child: Localizations.override(
             context: context,
             child: Directionality(
@@ -162,6 +174,12 @@ class SScreenshot {
       // Wait for the rendering pipeline to fully complete
       final boundary = renderObject;
       await WidgetsBinding.instance.endOfFrame;
+
+      if (!boundary.attached) {
+        throw ScreenshotException(
+          'Widget was unmounted before screenshot could be captured.',
+        );
+      }
 
       // Capture and immediately extract byte data, then dispose the native image
       final image = await boundary.toImage(pixelRatio: config.pixelRatio);

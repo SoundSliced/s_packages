@@ -122,6 +122,14 @@ class SExpandableHandles extends StatefulWidget {
 class _SExpandableHandlesState extends State<SExpandableHandles> {
   bool _isAnimating = false;
   bool _internalExpandedState = false;
+  Timer? _animationTimer;
+
+  @override
+  void dispose() {
+    _animationTimer?.cancel();
+    _animationTimer = null;
+    super.dispose();
+  }
 
   /// Returns true if this widget is managing its own expansion state
   bool get _isStandaloneMode =>
@@ -176,7 +184,9 @@ class _SExpandableHandlesState extends State<SExpandableHandles> {
     _isAnimating = true;
 
     // Reset animation lock after animation duration
-    Future.delayed(const Duration(milliseconds: 400), () {
+    _animationTimer?.cancel();
+    _animationTimer = Timer(const Duration(milliseconds: 400), () {
+      _animationTimer = null;
       if (mounted) {
         _isAnimating = false;
         widget.onHamburgerStateAnimationCompleted?.call(null);

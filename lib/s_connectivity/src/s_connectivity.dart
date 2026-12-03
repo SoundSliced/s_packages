@@ -4,9 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:internet_connection_checker_plus/internet_connection_checker_plus.dart';
 import 'package:s_packages/s_modoverlay/s_modal/src/s_modal_libs.dart';
-import 'package:s_packages/soundsliced_dart_extensions/src/dart_extensions.dart';
 
-ValueNotifier<bool> _connectionNotifier = ValueNotifier<bool>(false);
+final ValueNotifier<bool> _connectionNotifier = ValueNotifier<bool>(false);
 
 /// Connectivity facade for listening to internet status changes across the app.
 ///
@@ -73,33 +72,24 @@ class SConnectivity {
       debugPrint('SConnectivity revision=$_debugApiRevision');
     }
 
-    // if the user wants to show the no internet snackbar (or to show their own custom one)
-    if (showNoInternetSnackbar || customNoInternetSnackbar != null) {
-      _showNoInternetSnackbar = true;
-
-      if (customNoInternetSnackbar != null) {
-        _noInternetSnackbar = customNoInternetSnackbar;
-      }
+    // Update snackbar configuration (allow disabling on re-init as well).
+    if (customNoInternetSnackbar != null) {
+      _noInternetSnackbar = customNoInternetSnackbar;
+    }
+    _showNoInternetSnackbar =
+        showNoInternetSnackbar || customNoInternetSnackbar != null;
+    if (!_showNoInternetSnackbar) {
+      Modal.dismissById("_NoInternetConnectionSnack_");
     }
 
     // Allow re-initialization safely.
     _isDisposed = false;
     final int myGeneration = ++_generation;
 
-    // Hard reset internal notifier on every init.
-    // On Flutter Web hot restart, keeping the same notifier instance can leave
-    // old listeners dangling across EngineFlutterView teardown.
-    final previous = _connectionNotifier;
-    final initialValue = previous.value;
-    _connectionNotifier = ValueNotifier<bool>(initialValue);
-    // Best-effort cleanup: dispose old notifier to detach listeners.
-    try {
-      previous.dispose();
-    } catch (_) {}
-
     _onConnectedCallback = onConnected;
     _onDisconnectedCallback = onDisconnected;
-    // Keep both sources in sync.
+    // Keep both sources in sync without disposing/replacing _connectionNotifier
+    // so existing ValueListenableBuilder listeners remain attached.
     _lastEmitted = _connectionNotifier.value;
 
     await _onConnectivityChangedSubs?.cancel();
@@ -135,8 +125,8 @@ class SConnectivity {
 
   /// Forcefully reset everything (useful for Flutter Web hot restart).
   ///
-  /// Cancels the stream subscription, drops callbacks, and recreates the
-  /// ValueNotifier to detach any stale listeners.
+  /// Cancels the stream subscription, drops callbacks, and resets state
+  /// while preserving the [ValueNotifier] instance for active listeners.
   static Future<void> hardReset() async {
     _generation++;
     _isDisposed = true;
@@ -145,13 +135,7 @@ class SConnectivity {
     _onDisconnectedCallback = null;
     await _onConnectivityChangedSubs?.cancel();
     _onConnectivityChangedSubs = null;
-
-    final previous = _connectionNotifier;
-    final initialValue = previous.value;
-    _connectionNotifier = ValueNotifier<bool>(initialValue);
-    try {
-      previous.dispose();
-    } catch (_) {}
+    _connectionNotifier.value = _connectionNotifier.value;
   }
 
   static void _handleConnectivityChange(bool newState) {
@@ -380,52 +364,15 @@ class NoInternetWidget extends StatefulWidget {
 
 class _NoInternetWidgetState extends State<NoInternetWidget> {
   @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  void didUpdateWidget(NoInternetWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-
-    // If the shouldShowWhenNoInternet flag changed, update visibility
-    if (oldWidget.shouldShowWhenNoInternet != widget.shouldShowWhenNoInternet) {
-      if (mounted) {
-        _updateVisibility(SConnectivity.isConnected);
-      }
-    }
-  }
-
-  void _updateVisibility(bool isConnected) {
-    // No longer needed: visibility is derived directly from the listenable
-    // in build.
-  }
-
-  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: SConnectivity.listenable,
       builder: (context, isConnected, _) {
-        if (!widget.shouldShowWhenNoInternet) {
+        if (!widget.shouldShowWhenNoInternet || isConnected) {
           return const SizedBox.shrink();
         }
 
-        final shouldShow = !isConnected;
-        if (!shouldShow) {
-          return const SizedBox.shrink();
-        }
-
-        return AnimatedOpacity(
-          opacity: 1.0,
-          duration: widget.shouldAnimate ? 0.4.seconds : Duration.zero,
-          curve: Curves.easeInOut,
-          child: AnimatedSlide(
-            offset: const Offset(0, -0.05),
-            duration: widget.shouldAnimate ? 0.4.seconds : Duration.zero,
-            curve: Curves.easeInOut,
-            child: _buildIndicator(),
-          ),
-        );
+        return _buildIndicator();
       },
     );
   }

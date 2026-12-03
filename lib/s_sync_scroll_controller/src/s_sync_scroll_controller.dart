@@ -18,6 +18,7 @@ class SyncScrollControllerGroup {
   late final _SyncScrollControllerGroupOffsetNotifier _offsetNotifier;
   late double _lastKnownOffset;
   bool _disposed = false;
+  int _topologyVersion = 0;
 
   /// Whether this group has been disposed.
   bool get isDisposed => _disposed;
@@ -32,16 +33,17 @@ class SyncScrollControllerGroup {
     if (attached.isEmpty) return _lastKnownOffset;
     final first = attached.first;
     if (first.positions.isEmpty) return _lastKnownOffset;
-    return first.position.pixels;
+    return first.positions.first.pixels;
   }
 
   /// Creates and returns a new linked [ScrollController].
   ScrollController addAndGet() {
     _assertNotDisposed();
 
-    final initialOffset = _attachedControllers.isEmpty
+    final attached = _attachedControllers;
+    final initialOffset = attached.isEmpty || attached.first.positions.isEmpty
         ? _lastKnownOffset
-        : _attachedControllers.first.position.pixels;
+        : attached.first.positions.first.pixels;
 
     final controller = _SyncScrollController(
       this,
@@ -89,7 +91,7 @@ class SyncScrollControllerGroup {
     if (attached.isEmpty) return _lastKnownOffset;
     final first = attached.first;
     if (!first.hasClients || first.positions.isEmpty) return _lastKnownOffset;
-    return first.position.pixels;
+    return first.positions.first.pixels;
   }
 
   /// Animates all attached linked controllers to [targetOffset].
@@ -138,6 +140,7 @@ class SyncScrollControllerGroup {
   void _onControllerDisposed(_SyncScrollController controller) {
     controller.removeListener(_handleControllerOffsetChange);
     _allControllers.remove(controller);
+    _topologyVersion++;
   }
 
   /// Disposes all controllers created by this group and the internal notifier.
@@ -191,6 +194,13 @@ class _SyncScrollController extends ScrollController {
       '_SyncScrollPosition cannot change controllers once created.',
     );
     super.attach(position);
+    _controllers._topologyVersion++;
+  }
+
+  @override
+  void detach(ScrollPosition position) {
+    super.detach(position);
+    _controllers._topologyVersion++;
   }
 
   @override
@@ -221,23 +231,23 @@ class _SyncScrollController extends ScrollController {
   Iterable<_SyncScrollController> get _allPeersWithClients =>
       _controllers._attachedControllers.where((peer) => peer != this);
 
-  bool get canLinkWithPeers => _allPeersWithClients.isNotEmpty;
-
-  Iterable<_SyncScrollActivity> linkWithPeers(_SyncScrollPosition driver) {
-    if (!canLinkWithPeers) return const <_SyncScrollActivity>[];
-    return _allPeersWithClients
-        .map((peer) => peer.link(driver))
-        .expand((activities) => activities);
+  bool get canLinkWithPeers {
+    for (final peer in _controllers._allControllers) {
+      if (peer != this && peer.hasClients) return true;
+    }
+    return false;
   }
 
-  Iterable<_SyncScrollActivity> link(_SyncScrollPosition driver) {
-    if (!hasClients) return const <_SyncScrollActivity>[];
-    final activities = <_SyncScrollActivity>[];
-    for (final p in positions) {
-      final syncPosition = p as _SyncScrollPosition;
-      activities.add(syncPosition.link(driver));
+  void linkPeersInto(
+    _SyncScrollPosition driver,
+    Set<_SyncScrollActivity> target,
+  ) {
+    for (final peer in _controllers._allControllers) {
+      if (peer == this || !peer.hasClients) continue;
+      for (final p in peer.positions) {
+        target.add((p as _SyncScrollPosition).link(driver));
+      }
     }
-    return activities;
   }
 }
 
@@ -252,6 +262,17 @@ class _SyncScrollPosition extends ScrollPositionWithSingleContext {
 
   final _SyncScrollController owner;
   final Set<_SyncScrollActivity> _peerActivities = <_SyncScrollActivity>{};
+  final List<_SyncScrollActivity> _peerActivitiesScratch =
+      <_SyncScrollActivity>[];
+  int _linkedTopologyVersion = -1;
+
+  void _ensurePeersLinked() {
+    final version = owner._controllers._topologyVersion;
+    if (_peerActivities.isEmpty || _linkedTopologyVersion != version) {
+      owner.linkPeersInto(this, _peerActivities);
+      _linkedTopologyVersion = version;
+    }
+  }
 
   @override
   ScrollHoldController hold(VoidCallback holdCancelCallback) {
@@ -271,10 +292,17 @@ class _SyncScrollPosition extends ScrollPositionWithSingleContext {
   void beginActivity(ScrollActivity? newActivity) {
     if (newActivity == null) return;
 
-    for (final activity in _peerActivities.toList(growable: false)) {
-      activity.unlink(this);
+    if (_peerActivities.isNotEmpty) {
+      _peerActivitiesScratch
+        ..clear()
+        ..addAll(_peerActivities);
+      _peerActivities.clear();
+      for (final activity in _peerActivitiesScratch) {
+        activity.unlink(this);
+      }
+      _peerActivitiesScratch.clear();
     }
-    _peerActivities.clear();
+    _linkedTopologyVersion = -1;
 
     super.beginActivity(newActivity);
   }
@@ -290,9 +318,15 @@ class _SyncScrollPosition extends ScrollPositionWithSingleContext {
     );
 
     if (owner.canLinkWithPeers) {
-      _peerActivities.addAll(owner.linkWithPeers(this));
-      for (final activity in _peerActivities.toList(growable: false)) {
-        activity.moveTo(newPixels);
+      _ensurePeersLinked();
+      if (_peerActivities.isNotEmpty) {
+        _peerActivitiesScratch
+          ..clear()
+          ..addAll(_peerActivities);
+        for (final activity in _peerActivitiesScratch) {
+          activity.moveTo(newPixels);
+        }
+        _peerActivitiesScratch.clear();
       }
     }
 
@@ -312,9 +346,15 @@ class _SyncScrollPosition extends ScrollPositionWithSingleContext {
     );
 
     if (owner.canLinkWithPeers) {
-      _peerActivities.addAll(owner.linkWithPeers(this));
-      for (final activity in _peerActivities.toList(growable: false)) {
-        activity.jumpTo(value);
+      _ensurePeersLinked();
+      if (_peerActivities.isNotEmpty) {
+        _peerActivitiesScratch
+          ..clear()
+          ..addAll(_peerActivities);
+        for (final activity in _peerActivitiesScratch) {
+          activity.jumpTo(value);
+        }
+        _peerActivitiesScratch.clear();
       }
     }
 

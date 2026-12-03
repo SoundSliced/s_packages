@@ -42,16 +42,9 @@ class TimeSpinner extends StatefulWidget {
     this.spinnerWidth = 60,
     this.elementsSpace = 8,
     this.digitHeight = 40,
-    this.spinnerBgColor = const Color(0xFFF5F5F5),
-    this.selectedTextStyle = const TextStyle(
-      fontSize: 24,
-      fontWeight: FontWeight.bold,
-      color: Colors.blue,
-    ),
-    this.nonSelectedTextStyle = const TextStyle(
-      fontSize: 18,
-      color: Color(0xFFBDBDBD),
-    ),
+    this.spinnerBgColor,
+    this.selectedTextStyle,
+    this.nonSelectedTextStyle,
     this.hrValues,
     this.minValues,
     this.discardedHrValues = const [],
@@ -70,9 +63,9 @@ class TimeSpinner extends StatefulWidget {
   final double spinnerWidth; // Width of the widget
   final double elementsSpace; // Space between hour and minute pickers
   final double digitHeight; // Height of individual time elements
-  final Color spinnerBgColor; // Background color of the widget
-  final TextStyle selectedTextStyle; // Text style for selected time elements
-  final TextStyle
+  final Color? spinnerBgColor; // Background color of the widget
+  final TextStyle? selectedTextStyle; // Text style for selected time elements
+  final TextStyle?
   nonSelectedTextStyle; // Text style for non-selected time elements
   final void Function(TimeOfDay? selected)
   onChangedSelectedTime; // Callback for time selection
@@ -104,25 +97,27 @@ class _TimeSpinnerState extends State<TimeSpinner> {
   // Computed values for hr and min values
   List<int>? _effectiveHrValues;
   List<int>? _effectiveMinValues;
+  List<int> _effectiveDiscardedHrValues = const <int>[];
 
-  // Helper to calculate discarded hours based on format and AM/PM
-  List<int> get _effectiveDiscardedHrValues {
+  // Recomputes cached discarded hours based on format and AM/PM
+  void _updateEffectiveDiscardedHrValues() {
     if (widget.is24HourFormat) {
-      return widget.discardedHrValues;
+      _effectiveDiscardedHrValues = widget.discardedHrValues;
+      return;
     }
 
     final offset = selectedDayPeriod == DayPeriod.pm ? 12 : 0;
-    return widget.discardedHrValues
+    _effectiveDiscardedHrValues = widget.discardedHrValues
         .where((h) => h >= offset && h < offset + 12)
         .map((h) => h - offset)
-        .toList();
+        .toList(growable: false);
   }
 
   @override
   void initState() {
     super.initState();
-    _initializeEffectiveValues();
     _initializeTimeValues();
+    _initializeEffectiveValues();
   }
 
   /// Initialize effective hr and min values based on widget parameters
@@ -138,6 +133,8 @@ class _TimeSpinnerState extends State<TimeSpinner> {
     _effectiveMinValues = widget.minValues == null
         ? List.generate(60, (i) => i)
         : (widget.minValues!.isEmpty ? null : widget.minValues);
+
+    _updateEffectiveDiscardedHrValues();
   }
 
   /// Initialize time values from widget.initTime
@@ -155,19 +152,24 @@ class _TimeSpinnerState extends State<TimeSpinner> {
   void didUpdateWidget(TimeSpinner oldWidget) {
     super.didUpdateWidget(oldWidget);
 
+    // Update time values if initTime changed
+    final bool initTimeChanged =
+        oldWidget.initTime != widget.initTime && widget.initTime != null;
+    if (initTimeChanged) {
+      _initializeTimeValues();
+    }
+
     // Check if parameters that affect effective values have changed
     final needsValueUpdate =
         oldWidget.is24HourFormat != widget.is24HourFormat ||
-        oldWidget.hrValues != widget.hrValues ||
-        oldWidget.minValues != widget.minValues;
+        !listEquals(oldWidget.hrValues, widget.hrValues) ||
+        !listEquals(oldWidget.minValues, widget.minValues);
 
     if (needsValueUpdate) {
-      setState(_initializeEffectiveValues);
-    }
-
-    // Update time values if initTime changed
-    if (oldWidget.initTime != widget.initTime && widget.initTime != null) {
-      setState(_initializeTimeValues);
+      _initializeEffectiveValues();
+    } else if (initTimeChanged ||
+        !listEquals(oldWidget.discardedHrValues, widget.discardedHrValues)) {
+      _updateEffectiveDiscardedHrValues();
     }
   }
 
@@ -246,7 +248,7 @@ class _TimeSpinnerState extends State<TimeSpinner> {
                     child: _minutePicker(),
                   )
                 : DigitTfcWidget(
-                    key: ValueKey('min TFC + $isHourTFC'),
+                    key: ValueKey('min TFC + $isMinTFC'),
                     digits: selectedMinute,
                     onInputComplete: (newValue) {
                       setState(() {
@@ -286,6 +288,7 @@ class _TimeSpinnerState extends State<TimeSpinner> {
       onPressed: (index) {
         setState(() {
           selectedDayPeriod = _dayPeriodOptions[index];
+          _updateEffectiveDiscardedHrValues();
         });
         setSelectedTime();
       },
@@ -307,9 +310,23 @@ class _TimeSpinnerState extends State<TimeSpinner> {
     height: widget.spinnerHeight,
     width: widget.spinnerWidth,
     digitHeight: widget.digitHeight,
-    nonSelectedTextStyle: widget.nonSelectedTextStyle,
-    selectedTextStyle: widget.selectedTextStyle,
-    spinnerBgColor: widget.spinnerBgColor,
+    nonSelectedTextStyle:
+        widget.nonSelectedTextStyle ??
+        TextStyle(
+          fontSize: 18,
+          color: Theme.of(context).colorScheme.onSurfaceVariant
+              .withValues(alpha: 0.6),
+        ),
+    selectedTextStyle:
+        widget.selectedTextStyle ??
+        TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.bold,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+    spinnerBgColor:
+        widget.spinnerBgColor ??
+        Theme.of(context).colorScheme.surfaceContainerHigh,
     borderRadius: widget.borderRadius,
     spinnerBorder: widget.spinnerBorder,
     values: _effectiveHrValues,
@@ -346,9 +363,23 @@ class _TimeSpinnerState extends State<TimeSpinner> {
     height: widget.spinnerHeight,
     width: widget.spinnerWidth,
     digitHeight: widget.digitHeight,
-    nonSelectedTextStyle: widget.nonSelectedTextStyle,
-    selectedTextStyle: widget.selectedTextStyle,
-    spinnerBgColor: widget.spinnerBgColor,
+    nonSelectedTextStyle:
+        widget.nonSelectedTextStyle ??
+        TextStyle(
+          fontSize: 18,
+          color: Theme.of(context).colorScheme.onSurfaceVariant
+              .withValues(alpha: 0.6),
+        ),
+    selectedTextStyle:
+        widget.selectedTextStyle ??
+        TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.bold,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+    spinnerBgColor:
+        widget.spinnerBgColor ??
+        Theme.of(context).colorScheme.surfaceContainerHigh,
     borderRadius: widget.borderRadius,
     spinnerBorder: widget.spinnerBorder,
     values: _effectiveMinValues,
@@ -509,16 +540,17 @@ class _MySpinnerNumericPickerState extends State<MySpinnerNumericPicker> {
 
     // Check if parameters that affect the spinner have changed
     final needsRebuild =
-        oldWidget.values != widget.values ||
-        oldWidget.discardedValues != widget.discardedValues ||
+        !listEquals(oldWidget.values, widget.values) ||
+        !listEquals(oldWidget.discardedValues, widget.discardedValues) ||
         oldWidget.maxValue != widget.maxValue ||
-        oldWidget.showNoSelectionDots != widget.showNoSelectionDots;
+        oldWidget.showNoSelectionDots != widget.showNoSelectionDots ||
+        oldWidget.isInfiniteScroll != widget.isInfiniteScroll;
 
     if (needsRebuild) {
       // Dispose old scroll controller
       scrollController.dispose();
 
-      setState(_initializeState);
+      _initializeState();
     } else if (oldWidget.initValue != widget.initValue &&
         widget.initValue != null) {
       // Check if the new value is different from what we currently have selected locally
@@ -528,9 +560,7 @@ class _MySpinnerNumericPickerState extends State<MySpinnerNumericPicker> {
       }
 
       // Only initValue changed, update selected value and scroll position
-      setState(() {
-        _selectedValue = widget.initValue;
-      });
+      _selectedValue = widget.initValue;
 
       // Jump to the new value if it exists in available values
       // Use addPostFrameCallback to avoid setState during build
@@ -666,8 +696,8 @@ class DigitTfcWidget extends StatefulWidget {
 }
 
 class _DigitTfcWidgetState extends State<DigitTfcWidget> {
-  FocusNode myFocusNode = FocusNode();
-  TextEditingController tfc = TextEditingController();
+  late final FocusNode myFocusNode;
+  late final TextEditingController tfc;
   bool? isRefreshed = false;
 
   @override
@@ -677,11 +707,9 @@ class _DigitTfcWidgetState extends State<DigitTfcWidget> {
     initiateTFC();
   }
 
-  void initiateTFC() async {
-    //initiate the textformfield listener
-    tfc.addListener(tfcListeners);
-
-    //initiate the textformfield value
+  void initiateTFC() {
+    myFocusNode = FocusNode();
+    // Initialize the textformfield controller with initial value before attaching listener
     tfc = TextEditingController(
       text: widget.digits == null
           ? '..'
@@ -689,10 +717,10 @@ class _DigitTfcWidgetState extends State<DigitTfcWidget> {
           ? '0${widget.digits}'
           : widget.digits.toString(),
     );
+    tfc.addListener(tfcListeners);
 
-    // Set the selection to position the cursor at the end of the text
-    //(first, ensure the widget is built by using Future.delayed)
-    Future.delayed(0.sec, () {
+    // Ensure the widget is built before requesting focus
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         FocusScope.of(context).requestFocus(myFocusNode);
       }
@@ -724,15 +752,20 @@ class _DigitTfcWidgetState extends State<DigitTfcWidget> {
       }
       input = '00';
     }
-    var inputInt = int.parse(input);
-    if (inputInt > 59) {
+    var inputInt = int.tryParse(input);
+    if (inputInt == null) {
+      if (widget.shouldDotsOnEmptyTfc) {
+        widget.onInputComplete(null);
+        return;
+      }
+      inputInt = 0;
+    }
+    if (inputInt > 59 || inputInt < 0) {
       inputInt = 0;
     }
 
     //format the tfc
-    tfc.text = inputInt < 10 && inputInt >= 0
-        ? '0$inputInt'
-        : inputInt.toString();
+    tfc.text = inputInt < 10 ? '0$inputInt' : inputInt.toString();
 
     //return the inputed value to the parent widget
     widget.onInputComplete(inputInt);
@@ -743,47 +776,56 @@ class _DigitTfcWidgetState extends State<DigitTfcWidget> {
     //remove listeners
     tfc.removeListener(tfcListeners);
     tfc.dispose();
+    myFocusNode.dispose();
 
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: 90,
-    width: 60,
-    alignment: Alignment.centerLeft,
-    padding: const Pad(left: 10, right: 3),
-    decoration: BoxDecoration(
-      color: Colors.blueAccent.withValues(alpha: 0.15),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: TextFormField(
-      maxLength: 2,
-      controller: tfc,
-      autofocus: true,
-      focusNode: myFocusNode,
-      cursorColor: Colors.blue.shade800,
-      keyboardType: TextInputType.number,
-
-      decoration: InputDecoration(
-        hintText: '..',
-        counterText: '',
-        suffixIcon: TextFormFieldClearButton(
-          onPressed: () {
-            tfc.clear();
-            _onChanged('');
-          },
-        ),
-        suffixIconConstraints: BoxConstraints.loose(Size.infinite),
-        border: InputBorder.none,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 90,
+      width: 60,
+      alignment: Alignment.centerLeft,
+      padding: const Pad(left: 10, right: 3),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: scheme.outline),
       ),
-      //when keypad "Done" is clicked, or when ENTER is pressed on keyboard
-      onFieldSubmitted: _onChanged,
-      onEditingComplete: () => _onChanged(tfc.text),
-      //when user clicks outside of the textfield, treat it as a submission
-      onTapOutside: (event) {
-        _onChanged(tfc.text);
-      },
-    ),
-  );
+      child: TextFormField(
+        maxLength: 2,
+        controller: tfc,
+        autofocus: true,
+        focusNode: myFocusNode,
+        cursorColor: scheme.primary,
+        style: TextStyle(color: scheme.onSurface),
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          filled: false,
+          hintText: '..',
+          hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+          counterText: '',
+          suffixIcon: TextFormFieldClearButton(
+            onPressed: () {
+              tfc.clear();
+              _onChanged('');
+            },
+          ),
+          suffixIconConstraints: BoxConstraints.loose(Size.infinite),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+        ),
+        //when keypad "Done" is clicked, or when ENTER is pressed on keyboard
+        onFieldSubmitted: _onChanged,
+        onEditingComplete: () => _onChanged(tfc.text),
+        //when user clicks outside of the textfield, treat it as a submission
+        onTapOutside: (event) {
+          _onChanged(tfc.text);
+        },
+      ),
+    );
+  }
 }

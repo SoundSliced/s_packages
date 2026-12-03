@@ -93,4 +93,62 @@ void main() {
       expect(find.text('beta'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'SDropdown aligns expanded items centerLeft by default and keeps chevron visible alongside clear icon when selected',
+    (tester) async {
+      String? selected = 'a';
+      await tester.pumpWidget(
+        _app((BuildContext c) {
+          return DefaultTextStyle(
+            style: const TextStyle(color: Colors.black),
+            textAlign: TextAlign.center,
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                return Center(
+                  child: SDropdown(
+                    items: const <String>['a', 'b', 'c'],
+                    selectedItem: selected,
+                    showClearButton: true,
+                    width: 240,
+                    onChanged: (value) => setState(() => selected = value),
+                  ),
+                );
+              },
+            ),
+          );
+        }),
+      );
+      await tester.pumpAndSettle();
+
+      // With a selection present, BOTH the clear icon and the dropdown chevron
+      // must be visible in the header so it remains clearly identifiable as a dropdown.
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
+
+      // Expand and verify items are aligned centerLeft with left text alignment
+      // despite the ancestor DefaultTextStyle(textAlign: TextAlign.center).
+      await tester.tap(find.byType(SDropdown));
+      await tester.pumpAndSettle();
+
+      final itemTextFinder = find.text('b');
+      expect(itemTextFinder, findsOneWidget);
+      expect(tester.widget<Text>(itemTextFinder).textAlign, TextAlign.left);
+
+      final itemContainer = tester.widget<AnimatedContainer>(
+        find.ancestor(
+          of: itemTextFinder,
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      expect(itemContainer.alignment, Alignment.centerLeft);
+
+      // Tapping clear removes the selection and clear icon while keeping the chevron.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(selected, isNull);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
+    },
+  );
 }

@@ -45,12 +45,17 @@ class CacheInterceptor extends ClientInterceptor {
   });
 
   String _getCacheKey(ClientRequest request) {
-    final queryString =
-        request.queryParameters?.entries
-            .map((e) => '${e.key}=${e.value}')
-            .join('&') ??
-        '';
-    return '${request.method}:${request.url}?$queryString';
+    final params = request.queryParameters;
+    if (params == null || params.isEmpty) {
+      return '${request.method}:${request.url}';
+    }
+    final sortedEntries = params.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final queryString = sortedEntries
+        .map((e) => '${e.key}=${e.value}')
+        .join('&');
+    final separator = request.url.contains('?') ? '&' : '?';
+    return '${request.method}:${request.url}$separator$queryString';
   }
 
   bool _shouldCache(ClientRequest request) {
@@ -73,15 +78,14 @@ class CacheInterceptor extends ClientInterceptor {
   }
 
   void _evictOldest() {
-    if (_cache.length >= maxEntries) {
-      final entries = _cache.entries.toList()
-        ..sort((a, b) => a.value.timestamp.compareTo(b.value.timestamp));
+    if (_cache.length < maxEntries) return;
+    removeExpired();
+    if (_cache.length < maxEntries) return;
 
-      // Remove oldest 10% of entries
-      final toRemove = (maxEntries * 0.1).ceil();
-      for (int i = 0; i < toRemove && i < entries.length; i++) {
-        _cache.remove(entries[i].key);
-      }
+    // Remove oldest 10% of entries in O(1) per removal via LinkedHashMap order
+    final toRemove = (maxEntries * 0.1).ceil();
+    for (int i = 0; i < toRemove && _cache.isNotEmpty; i++) {
+      _cache.remove(_cache.keys.first);
     }
   }
 
@@ -94,9 +98,13 @@ class CacheInterceptor extends ClientInterceptor {
     final cacheKey = _getCacheKey(request);
     final entry = _cache[cacheKey];
 
-    if (entry != null && !entry.isExpired) {
-      // Store the cached response in extra so we can return it
-      request.extra['cachedResponse'] = entry.response;
+    if (entry != null) {
+      if (entry.isExpired) {
+        _cache.remove(cacheKey);
+      } else {
+        // Store the cached response in extra so we can return it
+        request.extra['cachedResponse'] = entry.response;
+      }
     }
 
     return request;
@@ -126,12 +134,14 @@ class CacheInterceptor extends ClientInterceptor {
     // Cache the response if appropriate
     if (_shouldCache(request)) {
       if (!cacheOnlySuccess || response.isSuccess) {
+        final cacheKey = _getCacheKey(request);
+        _cache.remove(cacheKey);
         _evictOldest();
 
         final maxAge =
             request.extra['cacheMaxAge'] as Duration? ?? defaultMaxAge;
 
-        _cache[_getCacheKey(request)] = _CacheEntry(
+        _cache[cacheKey] = _CacheEntry(
           response: response,
           timestamp: DateTime.now(),
           maxAge: maxAge,

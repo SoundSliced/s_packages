@@ -238,6 +238,7 @@ class _SContextMenuState extends State<SContextMenu>
   final GlobalKey _childKey = GlobalKey();
   static const Duration holdDuration = Duration(milliseconds: 600);
   PausableTimer? _holdTimer;
+  Timer? _hideTimer;
   static const double _dragSlop = kTouchSlop;
   late final WidgetsBinding _binding = WidgetsBinding.instance;
 
@@ -269,6 +270,11 @@ class _SContextMenuState extends State<SContextMenu>
   void _cancelHoldTimer() {
     _holdTimer?.cancel();
     _holdTimer = null;
+  }
+
+  void _cancelHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
   }
 
   /// Check if a global position is within the child widget's bounds
@@ -340,6 +346,7 @@ class _SContextMenuState extends State<SContextMenu>
   }
 
   void _show(Offset globalPosition) {
+    _cancelHideTimer();
     final bool reopeningSameInstance = SContextMenu._openMenus.contains(this);
 
     if (widget.allowMultipleMenus) {
@@ -522,7 +529,7 @@ class _SContextMenuState extends State<SContextMenu>
         this; // most recently opened (even in multi mode)
     setState(() => _animationForward = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !_menuOpen) return;
       //****** */
       FocusScope.of(context).requestFocus();
       //****** */
@@ -574,6 +581,7 @@ class _SContextMenuState extends State<SContextMenu>
 
     final bool wasActive = identical(SContextMenu._activeMenuState, this);
     if (!animate) {
+      _cancelHideTimer();
       _removeMenuLayer();
       _animationForward = false;
       _isReverseHiding = false;
@@ -590,7 +598,9 @@ class _SContextMenuState extends State<SContextMenu>
       return;
     }
     if (_isReverseHiding) {
+      _cancelHideTimer();
       _removeMenuLayer();
+      _isReverseHiding = false;
       SContextMenu._openMenus.remove(this);
       if (wasActive) {
         SContextMenu._activeMenuState = SContextMenu._openMenus.isNotEmpty
@@ -605,13 +615,25 @@ class _SContextMenuState extends State<SContextMenu>
     }
     _isReverseHiding = true;
     setState(() => _animationForward = false);
+    if (_menuOpen && _menuLayerBuilder != null) {
+      _registerMenuLayer();
+    }
 
     // Wait for animation to complete before removing overlay
     final t = widget.theme ?? const SContextMenuTheme();
-    Future.delayed(t.hideDuration, () {
+    _cancelHideTimer();
+    _hideTimer = Timer(t.hideDuration, () {
+      _hideTimer = null;
       if (mounted && _isReverseHiding) {
         _removeMenuLayer();
         _isReverseHiding = false;
+        final bool isActive = identical(SContextMenu._activeMenuState, this);
+        SContextMenu._openMenus.remove(this);
+        if (isActive) {
+          SContextMenu._activeMenuState = SContextMenu._openMenus.isNotEmpty
+              ? SContextMenu._openMenus.first
+              : null;
+        }
         if (!_closeCallbackFired) {
           _closeCallbackFired = true;
           widget.onDismissed?.call();
@@ -657,6 +679,7 @@ class _SContextMenuState extends State<SContextMenu>
   @override
   void dispose() {
     _cancelHoldTimer();
+    _cancelHideTimer();
     _hide(animate: false);
     _binding.removeObserver(this);
     SContextMenu._allInstances.remove(this);
@@ -667,7 +690,7 @@ class _SContextMenuState extends State<SContextMenu>
   void didChangeMetrics() {
     if (_lastGlobalPosition != null && _menuOpen) {
       _binding.addPostFrameCallback((_) {
-        if (mounted && _lastGlobalPosition != null) {
+        if (mounted && _menuOpen && _lastGlobalPosition != null) {
           _show(_lastGlobalPosition!);
         }
       });
@@ -969,6 +992,14 @@ class _ContextMenuPanel extends StatefulWidget {
 }
 
 class _ContextMenuPanelState extends State<_ContextMenuPanel> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
@@ -1012,7 +1043,7 @@ class _ContextMenuPanelState extends State<_ContextMenuPanel> {
                 scrollbars: false,
               ),
               child: PrimaryScrollController(
-                controller: ScrollController(),
+                controller: _scrollController,
                 child: SingleChildScrollView(
                   padding: EdgeInsets.zero,
                   child: listContent,
@@ -1021,6 +1052,17 @@ class _ContextMenuPanelState extends State<_ContextMenuPanel> {
             ),
           )
         : listContent;
+    final Widget panelContainer = Container(
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border.all(color: border, width: 0.8),
+        borderRadius: BorderRadius.circular(widget.theme.panelBorderRadius),
+      ),
+      child: Padding(
+        padding: widget.theme.panelPadding,
+        child: maybeScrollable,
+      ),
+    );
     return Semantics(
       container: true,
       label: widget.semanticsMenuLabel ?? 'Context menu',
@@ -1034,25 +1076,15 @@ class _ContextMenuPanelState extends State<_ContextMenuPanel> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(widget.theme.panelBorderRadius),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: widget.theme.panelBlurSigma,
-                sigmaY: widget.theme.panelBlurSigma,
-              ),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  border: Border.all(color: border, width: 0.8),
-                  borderRadius: BorderRadius.circular(
-                    widget.theme.panelBorderRadius,
-                  ),
-                ),
-                child: Padding(
-                  padding: widget.theme.panelPadding,
-                  child: maybeScrollable,
-                ),
-              ),
-            ),
+            child: widget.theme.panelBlurSigma > 0
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: widget.theme.panelBlurSigma,
+                      sigmaY: widget.theme.panelBlurSigma,
+                    ),
+                    child: panelContainer,
+                  )
+                : panelContainer,
           ),
         ),
       ),
@@ -1189,6 +1221,7 @@ class _AnimatedMenuShellState extends State<_AnimatedMenuShell> {
       panelRect: widget.panelRect,
       overlaySize: widget.overlaySize,
       config: widget.arrowConfig,
+      blurSigma: widget.theme.panelBlurSigma,
     );
     final Alignment scaleAlignment = switch (widget.arrowConfig.corner) {
       ArrowCorner.topLeft => Alignment.topLeft,
@@ -1206,9 +1239,8 @@ class _AnimatedMenuShellState extends State<_AnimatedMenuShell> {
           setState(() => _hovered = i);
         },
         child: STweenAnimationBuilder<double>(
-          key: ValueKey(widget.animationForward),
           tween: Tween<double>(
-            begin: 0.0,
+            begin: widget.animationForward ? 0.0 : 1.0,
             end: widget.animationForward ? 1.0 : 0.0,
           ),
           duration: widget.animationForward
@@ -1227,42 +1259,46 @@ class _AnimatedMenuShellState extends State<_AnimatedMenuShell> {
               ),
             );
           },
-          child: Stack(
-            children: [
-              if (widget.enableDismissLayer)
-                Positioned.fill(
+          child: RepaintBoundary(
+            child: Stack(
+              children: [
+                if (widget.enableDismissLayer)
+                  Positioned.fill(
+                    child: TapRegion(
+                      groupId: widget.tapRegionGroupId,
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (event) {
+                          if (event.buttons == kSecondaryMouseButton) {
+                            widget.onOverlayRightClick(event.position);
+                          } else {
+                            // Check if tap is outside the panel rect
+                            if (!widget.panelRect.contains(
+                              event.localPosition,
+                            )) {
+                              widget.onDismissOutsideTap();
+                            }
+                          }
+                        },
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  left: widget.panelRect.left,
+                  top: widget.panelRect.top,
+                  width: widget.panelRect.width,
                   child: TapRegion(
                     groupId: widget.tapRegionGroupId,
-                    child: Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: (event) {
-                        if (event.buttons == kSecondaryMouseButton) {
-                          widget.onOverlayRightClick(event.position);
-                        } else {
-                          // Check if tap is outside the panel rect
-                          if (!widget.panelRect.contains(event.localPosition)) {
-                            widget.onDismissOutsideTap();
-                          }
-                        }
-                      },
-                      child: const SizedBox.expand(),
+                    child: _InheritedHoveredIndex(
+                      hoveredIndex: _hovered,
+                      child: widget.child,
                     ),
                   ),
                 ),
-              Positioned(
-                left: widget.panelRect.left,
-                top: widget.panelRect.top,
-                width: widget.panelRect.width,
-                child: TapRegion(
-                  groupId: widget.tapRegionGroupId,
-                  child: _InheritedHoveredIndex(
-                    hoveredIndex: _hovered,
-                    child: widget.child,
-                  ),
-                ),
-              ),
-              if (widget.showArrow) arrow,
-            ],
+                if (widget.showArrow) arrow,
+              ],
+            ),
           ),
         ),
       ),
@@ -1307,6 +1343,7 @@ class _MenuArrow extends StatelessWidget {
   final Color fillColor;
   final Color borderColor;
   final Color shadowColor;
+  final double blurSigma;
   const _MenuArrow({
     required this.pointer,
     required this.panelRect,
@@ -1315,6 +1352,7 @@ class _MenuArrow extends StatelessWidget {
     required this.fillColor,
     required this.borderColor,
     required this.shadowColor,
+    this.blurSigma = 20.0,
   });
   @override
   Widget build(BuildContext context) {
@@ -1327,6 +1365,17 @@ class _MenuArrow extends StatelessWidget {
     final path = SContextMenuControllers.createArrowPath(g, config);
     final bounds = path.getBounds();
     final localPath = path.shift(-bounds.topLeft);
+    final Widget arrowPaint = CustomPaint(
+      size: bounds.size,
+      painter: _ArrowPainter(
+        path: localPath,
+        fillColor: fillColor,
+        borderColor: borderColor,
+        shadowColor: shadowColor,
+        cornerRadius: config.cornerRadius,
+        shadowBlur: config.shape == ArrowShape.smallTriangle ? 2.5 : 5,
+      ),
+    );
     return Positioned(
       left: bounds.left,
       top: bounds.top,
@@ -1335,20 +1384,15 @@ class _MenuArrow extends StatelessWidget {
       child: IgnorePointer(
         child: ClipPath(
           clipper: _StaticPathClipper(localPath),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: CustomPaint(
-              size: bounds.size,
-              painter: _ArrowPainter(
-                path: localPath,
-                fillColor: fillColor,
-                borderColor: borderColor,
-                shadowColor: shadowColor,
-                cornerRadius: config.cornerRadius,
-                shadowBlur: config.shape == ArrowShape.smallTriangle ? 2.5 : 5,
-              ),
-            ),
-          ),
+          child: blurSigma > 0
+              ? BackdropFilter(
+                  filter: ImageFilter.blur(
+                    sigmaX: blurSigma,
+                    sigmaY: blurSigma,
+                  ),
+                  child: arrowPaint,
+                )
+              : arrowPaint,
         ),
       ),
     );
