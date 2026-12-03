@@ -390,9 +390,20 @@ also available if you want to branch on the active renderer.
 Browsers enforce `X-Frame-Options` and CSP `frame-ancestors` headers and
 cannot bypass them from client code. `SWebView` ships with **no built-in
 CORS proxy** (`SWebViewConfig.corsProxyUrls` defaults to `const []`). Sites
-that allow framing load directly (with `credentialless` set under
-cross-origin isolation); sites that forbid framing require a self-hosted
-proxy or opening in a new tab.
+that allow framing load directly; sites that forbid framing require a
+self-hosted proxy or opening in a new tab.
+
+> **WASM (`skwasm`) vs. CanvasKit renderer limitation:** Multi-threaded
+> `--wasm` (`skwasm`) deployments require **cross-origin isolation**
+> (`COOP` + `COEP` headers), which restricts cross-origin `<iframe>`
+> embedding more strictly than CanvasKit. `SWebView` marks iframes as
+> `credentialless` (allowing uncredentialed loads in Chromium-based
+> browsers) and falls back to `corsProxyUrls` on browsers without
+> `credentialless` support (such as Safari and Firefox). Because
+> `credentialless` omits cookies/auth and some sites or browsers still block
+> embedded frames under `COOP` + `COEP`, users may need to open certain URLs
+> in a **new browser tab** (via `SWebView`'s new-tab action) rather than
+> embedding them inside `SWebView`.
 
 A Cloudflare Worker is included in `lib/s_webview/proxy_worker/`:
 
