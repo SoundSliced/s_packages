@@ -176,6 +176,83 @@ void main() {
     expect(find.text('Delta'), findsOneWidget);
   });
 
+  testWidgets('small viewport keeps upcoming groups in a scrollable footer', (
+    tester,
+  ) async {
+    final controller = IndexedScrollController();
+    final key = GlobalKey<SSpreadsheetState>();
+    final toggles = <(Object, bool)>[];
+    addTearDown(controller.dispose);
+    final groups = [
+      const SSpreadsheetRowGroup(id: 0, title: 'Current', rowCount: 20),
+      for (var i = 1; i <= 8; i++)
+        SSpreadsheetRowGroup(id: i, title: 'Future $i', rowCount: 0),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              height: 140,
+              child: SSpreadsheet(
+                key: key,
+                rowCount: 20,
+                columnCount: 1,
+                headerHeight: 40,
+                verticalIndexedController: controller,
+                enableRowAnimations: false,
+                rowHeightBuilder: (_) => 40,
+                rowGroups: groups,
+                onRowGroupToggled: (id, value) => toggles.add((id, value)),
+                cellBuilder: (_, row, _) => Text('value$row'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final footer = find.byKey(const ValueKey('spreadsheet-group-footer'));
+    expect(footer, findsOneWidget);
+    expect(find.text('Current'), findsOneWidget);
+    expect(find.text('value0'), findsOneWidget);
+    final footerTop = tester.getTopLeft(footer).dy;
+    expect(tester.getBottomLeft(find.text('Current')).dy, lessThan(footerTop));
+    expect(tester.getTopLeft(find.text('value0')).dy, lessThan(footerTop));
+    final sheetTop = tester.getTopLeft(find.byType(SSpreadsheet)).dy;
+    expect(
+      key.currentState!
+          .hitTest(100, footerTop - sheetTop + 1, 400, 140)
+          .rowIndex,
+      isNull,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Future 8'),
+      24,
+      scrollable: find.descendant(
+        of: footer,
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('Future 8'), findsOneWidget);
+    await tester.ensureVisible(find.text('Future 8'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Future 8'));
+    await tester.pumpAndSettle();
+    expect(toggles, [(8, true)]);
+    expect(find.text('Current'), findsOneWidget);
+
+    controller.controller.jumpTo(800);
+    await tester.pumpAndSettle();
+    expect(find.text('Future 1'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Future 1')).dy,
+      lessThan(tester.getTopLeft(footer).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('controlled collapse changes only when parent rebuilds', (
     tester,
   ) async {

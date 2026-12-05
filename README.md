@@ -116,7 +116,8 @@ Pass `rowGroups` to opt in to full-width sticky group banners. Group IDs must
 be unique and stable, and the group row counts must sum to `rowCount`; empty
 groups can use `rowCount: 0`. Row and cell builders continue to receive
 original data-row indices. Indexed navigation to a collapsed row targets its
-group banner.
+group banner. When upcoming banners cannot fit below the current banner, they
+move into a bounded, independently scrollable footer, leaving room for rows.
 
 ```dart
 SSpreadsheet(

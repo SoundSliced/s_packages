@@ -1538,6 +1538,8 @@ class SSpreadsheet extends StatefulWidget {
 class SSpreadsheetState extends State<SSpreadsheet> {
   late final SyncScrollControllerGroup _horizontalSyncGroup;
   IndexedScrollController? _ownedVerticalIndexedController;
+  final ScrollController _groupFooterController = ScrollController();
+  _StickyGroupLayout? _stickyGroupLayout;
 
   IndexedScrollController get _verticalIndexedController {
     if (widget.verticalIndexedController != null) {
@@ -1843,6 +1845,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
   @override
   void dispose() {
+    _groupFooterController.dispose();
     _keystrokeHudTimer?.cancel();
     _keystrokeHudTimer = null;
     (widget.verticalIndexedController ?? _ownedVerticalIndexedController)
@@ -2148,8 +2151,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   Map<int, double> _pinnedGroupPositions(
     List<_BodyEntry> entries,
     double offset,
-    double viewport,
-  ) {
+    double viewport, {
+    bool includeFuture = true,
+  }) {
     final banners = [
       for (final e in entries)
         if (e.isBanner) e,
@@ -2172,6 +2176,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
       positions[cur.groupIndex!] = y;
       topOccupied = math.max(0.0, y + cur.height);
     }
+    if (!includeFuture) return positions;
     var stacked = 0.0;
     for (var k = banners.length - 1; k > current; k--) {
       final banner = banners[k];
@@ -2183,33 +2188,64 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     return positions;
   }
 
-  /// Pins the current banner and stacks later banners at the bottom.
-  Widget _buildStickyGroupOverlay(List<_BodyEntry> entries) {
+  _StickyGroupLayout _planStickyGroups(
+    List<_BodyEntry> entries,
+    double offset,
+    double viewport,
+  ) {
     final banners = [
       for (final e in entries)
         if (e.isBanner) e,
     ];
-    if (banners.isEmpty) return const SizedBox.shrink();
-    final controller = _verticalIndexedController.controller;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final viewport = constraints.maxHeight;
-        return ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) {
-            final s = controller.hasClients ? controller.offset : 0.0;
-            final positions = _pinnedGroupPositions(entries, s, viewport);
-            return Stack(
-              clipBehavior: Clip.hardEdge,
-              children: [
-                for (final banner in banners)
-                  if (positions[banner.groupIndex] case final y?)
-                    _pinnedBanner(context, banner, y),
-              ],
-            );
-          },
+    final current = banners.lastIndexWhere((e) => e.top <= offset);
+    final topHeight = current >= 0 ? banners[current].height : 0.0;
+    final future = banners.skip(current + 1).toList();
+    final futureHeight = future.fold<double>(0, (sum, e) => sum + e.height);
+    final freeHeight = math.max(0.0, viewport - topHeight);
+    if (futureHeight > freeHeight && freeHeight > 0) {
+      // Reserve half the space below the current banner for rows. The
+      // remainder is independently scrollable rather than hiding banners.
+      final footerHeight = math.min(futureHeight, freeHeight / 2);
+      final bodyHeight = viewport - footerHeight;
+      final footer = future
+          .where((entry) => entry.top - offset >= bodyHeight)
+          .toList();
+      if (footer.isNotEmpty) {
+        return _StickyGroupLayout(
+          bodyHeight: bodyHeight,
+          footerHeight: footerHeight,
+          footer: footer,
+          positions: _pinnedGroupPositions(
+            entries,
+            offset,
+            bodyHeight,
+            includeFuture: false,
+          ),
         );
-      },
+      }
+    }
+    return _StickyGroupLayout(
+      bodyHeight: viewport,
+      footerHeight: 0,
+      footer: const [],
+      positions: _pinnedGroupPositions(entries, offset, viewport),
+    );
+  }
+
+  /// Pins banners above the body without intercepting the rest of the sheet.
+  Widget _buildStickyGroupOverlay(
+    BuildContext context,
+    List<_BodyEntry> entries,
+    Map<int, double> positions,
+  ) {
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      children: [
+        for (final banner in entries)
+          if (banner.isBanner)
+            if (positions[banner.groupIndex] case final y?)
+              _pinnedBanner(context, banner, y),
+      ],
     );
   }
 
@@ -2747,7 +2783,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
     // Content-space Y = viewport Y minus header, plus scroll offset.
     final contentY = localY - padding.top - headerH + vOffset;
-    final dataViewportHeight = boxHeight - padding.vertical - headerH;
+    final dataViewportHeight = _hasRowGroups && vController.hasClients
+        ? vController.position.viewportDimension
+        : boxHeight - padding.vertical - headerH;
 
     int? rowIndex;
     double rowProgress = 0.0;
@@ -2814,7 +2852,8 @@ class SSpreadsheetState extends State<SSpreadsheet> {
         final entries = _groupedEntries ?? _computeGroupedEntries();
         final bodyY = localY - padding.top - headerH;
         final positions = widget.stickyRowGroupHeaders
-            ? _pinnedGroupPositions(entries, vOffset, dataViewportHeight)
+            ? _stickyGroupLayout?.positions ??
+                  _pinnedGroupPositions(entries, vOffset, dataViewportHeight)
             : <int, double>{};
         final inBanner = entries.where((entry) => entry.isBanner).any((entry) {
           final pinned = positions[entry.groupIndex];
@@ -3040,7 +3079,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   /// optional overlay pins them while scrolling.
   Widget _buildGroupedSpreadsheetContent() {
     final entries = _groupedEntries = _computeGroupedEntries();
-    Widget body = entries.isEmpty
+    Widget buildBody(_StickyGroupLayout? layout) => entries.isEmpty
         ? const SizedBox.shrink()
         : IndexScrollListViewBuilder(
             controller: _verticalIndexedController,
@@ -3053,24 +3092,12 @@ class SSpreadsheetState extends State<SSpreadsheet> {
             itemBuilder: (context, index) {
               final entry = entries[index];
               if (entry.isBanner) {
-                if (widget.stickyRowGroupHeaders) {
-                  final controller = _verticalIndexedController.controller;
-                  return ListenableBuilder(
-                    listenable: controller,
-                    builder: (context, _) {
-                      final positions = controller.hasClients
-                          ? _pinnedGroupPositions(
-                              entries,
-                              controller.offset,
-                              controller.position.viewportDimension,
-                            )
-                          : <int, double>{};
-                      if (positions.containsKey(entry.groupIndex)) {
-                        return SizedBox(height: entry.height);
-                      }
-                      return _buildGroupBanner(context, entry.groupIndex!);
-                    },
-                  );
+                if (layout != null &&
+                    (layout.positions.containsKey(entry.groupIndex) ||
+                        layout.footer.any(
+                          (banner) => banner.groupIndex == entry.groupIndex,
+                        ))) {
+                  return SizedBox(height: entry.height);
                 }
                 return _buildGroupBanner(context, entry.groupIndex!);
               }
@@ -3078,13 +3105,65 @@ class SSpreadsheetState extends State<SSpreadsheet> {
             },
             onScrolledTo: (_) {},
           );
+    Widget body = buildBody(null);
     if (widget.stickyRowGroupHeaders && entries.isNotEmpty) {
-      body = Stack(
-        children: [
-          Positioned.fill(child: body),
-          Positioned.fill(child: _buildStickyGroupOverlay(entries)),
-        ],
+      final controller = _verticalIndexedController.controller;
+      body = LayoutBuilder(
+        builder: (context, constraints) => ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final offset = controller.hasClients ? controller.offset : 0.0;
+            final layout = _planStickyGroups(
+              entries,
+              offset,
+              constraints.maxHeight,
+            );
+            _stickyGroupLayout = layout;
+            return Column(
+              children: [
+                SizedBox(
+                  height: layout.bodyHeight,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(child: buildBody(layout)),
+                      Positioned.fill(
+                        child: _buildStickyGroupOverlay(
+                          context,
+                          entries,
+                          layout.positions,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (layout.footer.isNotEmpty)
+                  SizedBox(
+                    height: layout.footerHeight,
+                    child: Semantics(
+                      label: 'Upcoming row groups',
+                      child: Scrollbar(
+                        controller: _groupFooterController,
+                        thumbVisibility: true,
+                        child: ListView.builder(
+                          key: const ValueKey('spreadsheet-group-footer'),
+                          controller: _groupFooterController,
+                          padding: EdgeInsets.zero,
+                          itemCount: layout.footer.length,
+                          itemBuilder: (context, index) => _buildGroupBanner(
+                            context,
+                            layout.footer[index].groupIndex!,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       );
+    } else {
+      _stickyGroupLayout = null;
     }
 
     return Container(
@@ -3175,8 +3254,20 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   }
 }
 
-/// Reports that a horizontal strip has mounted ([isPrimary] marks the
-/// non-virtualised column header) or is about to dispose its controller.
+class _StickyGroupLayout {
+  final double bodyHeight;
+  final double footerHeight;
+  final List<_BodyEntry> footer;
+  final Map<int, double> positions;
+
+  const _StickyGroupLayout({
+    required this.bodyHeight,
+    required this.footerHeight,
+    required this.footer,
+    required this.positions,
+  });
+}
+
 /// One vertical slot of a grouped sheet's body list: a group banner or a
 /// data row, with its content-space top offset and height.
 @immutable
@@ -3202,6 +3293,8 @@ class _BodyEntry {
   bool get isBanner => groupIndex != null;
 }
 
+/// Reports that a horizontal strip has mounted ([isPrimary] marks the
+/// non-virtualised column header) or is about to dispose its controller.
 typedef _StripAttached = void Function(
   ScrollController controller, {
   required bool isPrimary,
