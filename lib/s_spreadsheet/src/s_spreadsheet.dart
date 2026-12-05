@@ -44,8 +44,8 @@ typedef SSpreadsheetColumnWidthBuilder = double Function(int columnIndex);
 /// A contiguous band of body rows shown under a full-width group banner.
 ///
 /// Pass a list of these to [SSpreadsheet.rowGroups]. Groups are laid out in
-/// order and must together cover every row exactly once: the first group
-/// starts at row `0` and the [rowCount]s sum to [SSpreadsheet.rowCount].
+/// order and must cover every row after [SSpreadsheet.rowGroupsStartIndex]
+/// exactly once. By default the first group starts at row `0`.
 /// Row indices handed to the cell/row-header builders stay *data* indices —
 /// banners are not rows and never shift them.
 @immutable
@@ -1336,6 +1336,10 @@ class SSpreadsheet extends StatefulWidget {
   /// expands the group. See [SSpreadsheetRowGroup] for the coverage rules.
   final List<SSpreadsheetRowGroup>? rowGroups;
 
+  /// Number of ungrouped body rows before the first group banner.
+  /// This count plus the group row counts must equal [rowCount].
+  final int rowGroupsStartIndex;
+
   /// Custom banner content. When `null` a default banner is drawn: a chevron
   /// (`^` expanded / `v` collapsed), the [SSpreadsheetRowGroup.title] and a
   /// badge.
@@ -1422,12 +1426,17 @@ class SSpreadsheet extends StatefulWidget {
     this.enableZoomGestures = false,
     // Row group params
     this.rowGroups,
+    this.rowGroupsStartIndex = 0,
     this.rowGroupHeaderBuilder,
     this.stickyRowGroupHeaders = true,
     this.collapsibleRowGroups = true,
     this.collapsedRowGroupIds,
     this.onRowGroupToggled,
   }) : assert(rowCount >= 0, 'rowCount must be >= 0'),
+       assert(
+         rowGroupsStartIndex >= 0 && rowGroupsStartIndex <= rowCount,
+         'rowGroupsStartIndex must be between 0 and rowCount',
+       ),
        assert(columnCount >= 0, 'columnCount must be >= 0'),
        assert(rowHeaderWidth >= 0, 'rowHeaderWidth must be >= 0'),
        assert(headerHeight >= 0, 'headerHeight must be >= 0'),
@@ -1880,7 +1889,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
         return (index: i, itemCount: entries.length);
       }
     }
-    var firstRow = 0;
+    var firstRow = widget.rowGroupsStartIndex;
     for (
       var groupIndex = 0;
       groupIndex < widget.rowGroups!.length;
@@ -1949,9 +1958,11 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   List<_BodyEntry> _computeGroupedEntries() {
     final groups = widget.rowGroups!;
     assert(
-      groups.fold<int>(0, (sum, g) => sum + g.rowCount) == widget.rowCount,
-      'SSpreadsheet.rowGroups must cover every row exactly once: the sum of '
-      'their rowCount must equal rowCount (${widget.rowCount}).',
+      widget.rowGroupsStartIndex +
+              groups.fold<int>(0, (sum, g) => sum + g.rowCount) ==
+          widget.rowCount,
+      'SSpreadsheet.rowGroupsStartIndex plus the group row counts must equal '
+      'rowCount (${widget.rowCount}).',
     );
     assert(
       groups.map((group) => group.id).toSet().length == groups.length,
@@ -1960,6 +1971,11 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     final entries = <_BodyEntry>[];
     var top = 0.0;
     var row = 0;
+    for (; row < widget.rowGroupsStartIndex; row++) {
+      final h = _rowHeightAt(row);
+      entries.add(_BodyEntry.row(row, top, h));
+      top += h;
+    }
     for (var g = 0; g < groups.length; g++) {
       final group = groups[g];
       if (_seenGroupIds.add(group.id) && group.initiallyCollapsed) {

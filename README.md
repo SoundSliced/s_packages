@@ -92,7 +92,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^9.1.0
+  s_packages: ^9.1.1
 ```
 
 Then run:
@@ -113,11 +113,14 @@ This keeps dependency graphs smaller and improves `flutter pub get`, hot reload,
 ### Spreadsheet row groups
 
 Pass `rowGroups` to opt in to full-width sticky group banners. Group IDs must
-be unique and stable, and the group row counts must sum to `rowCount`; empty
+be unique and stable, and `rowGroupsStartIndex` plus the group row counts must
+sum to `rowCount`; empty
 groups can use `rowCount: 0`. Row and cell builders continue to receive
 original data-row indices. Indexed navigation to a collapsed row targets its
 group banner. When upcoming banners cannot fit below the current banner, they
 move into a bounded, independently scrollable footer, leaving room for rows.
+Set `rowGroupsStartIndex` to leave leading rows ungrouped, and
+`collapsibleRowGroups: false` for non-interactive banners without collapse icons.
 
 ```dart
 SSpreadsheet(

@@ -1,3 +1,7 @@
+## 9.1.1
+
+- `SSpreadsheet.rowGroupsStartIndex` allows ungrouped leading rows before the first sticky banner, preserving original row indices and existing grouping behavior.
+
 ## 9.1.0
 
 ### Enhancements and fixes

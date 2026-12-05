@@ -15,8 +15,11 @@ Widget _sheet({
   List<SSpreadsheetRowGroup> groups = _groups,
   void Function(Object, bool)? onToggled,
   Set<Object>? collapsedIds,
+  int groupStartIndex = 0,
+  bool collapsible = true,
 }) {
-  final rowCount = groups.fold<int>(0, (s, g) => s + g.rowCount);
+  final rowCount =
+      groupStartIndex + groups.fold<int>(0, (s, g) => s + g.rowCount);
   return MaterialApp(
     home: Scaffold(
       body: Center(
@@ -33,6 +36,8 @@ Widget _sheet({
             columnWidthBuilder: (_) => 100,
             enableRowAnimations: false,
             rowGroups: groups,
+            rowGroupsStartIndex: groupStartIndex,
+            collapsibleRowGroups: collapsible,
             collapsedRowGroupIds: collapsedIds,
             onRowGroupToggled: onToggled,
             rowHeaderBuilder: (_, r) => Text('row$r'),
@@ -45,6 +50,67 @@ Widget _sheet({
 }
 
 void main() {
+  testWidgets('ungrouped rows precede a non-interactive sticky banner', (
+    tester,
+  ) async {
+    final key = GlobalKey<SSpreadsheetState>();
+    final toggles = <(Object, bool)>[];
+    await tester.pumpWidget(
+      _sheet(
+        key: key,
+        groupStartIndex: 8,
+        collapsible: false,
+        groups: const [
+          SSpreadsheetRowGroup(
+            id: 'night',
+            title: 'Night Flying',
+            rowCount: 20,
+            badge: '',
+          ),
+        ],
+        onToggled: (id, collapsed) => toggles.add((id, collapsed)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('row0'), findsOneWidget);
+    expect(key.currentState!.hitTest(100, 50, 400, 300).rowIndex, 0);
+    expect(find.text('Night Flying'), findsOneWidget);
+    await tester.tap(find.text('Night Flying'));
+    await tester.pumpAndSettle();
+    expect(toggles, isEmpty);
+    expect(key.currentState!.isRowGroupCollapsed('night'), isFalse);
+    await tester.drag(find.text('row3'), const Offset(0, -360));
+    await tester.pumpAndSettle();
+    expect(find.text('row0'), findsNothing);
+    final sheetTop = tester.getTopLeft(find.byType(SSpreadsheet)).dy;
+    expect(
+      tester.getTopLeft(find.text('Night Flying')).dy - sheetTop,
+      inInclusiveRange(40, 72),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('collapsing a group preserves ungrouped leading rows', (
+    tester,
+  ) async {
+    final key = GlobalKey<SSpreadsheetState>();
+    await tester.pumpWidget(
+      _sheet(
+        key: key,
+        groupStartIndex: 2,
+        groups: const [
+          SSpreadsheetRowGroup(id: 'night', title: 'Night', rowCount: 3),
+        ],
+        collapsedIds: const {'night'},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('row0'), findsOneWidget);
+    expect(find.text('row1'), findsOneWidget);
+    expect(find.text('row2'), findsNothing);
+    expect(key.currentState!.visibleRowIndices, [0, 1]);
+  });
+
   testWidgets('renders banners and the next group pinned at the bottom', (
     tester,
   ) async {
