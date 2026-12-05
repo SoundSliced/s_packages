@@ -19,6 +19,7 @@
 scripts/
 *.sh
 graft/
+S_WEBVIEW_PLAN.md
 
 # Build artifacts and cache (all packages)
 **/build/

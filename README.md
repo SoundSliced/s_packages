@@ -92,7 +92,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^9.0.1
+  s_packages: ^9.1.0
 ```
 
 Then run:
@@ -109,6 +109,45 @@ flutter pub get
 - If your app directly uses a third-party package API (for example `google_fonts`, `toastification`, `webview_flutter`, etc.), add that package explicitly to your app's `pubspec.yaml`.
 
 This keeps dependency graphs smaller and improves `flutter pub get`, hot reload, hot restart, and IDE analysis performance.
+
+### Spreadsheet row groups
+
+Pass `rowGroups` to opt in to full-width sticky group banners. Group IDs must
+be unique and stable, and the group row counts must sum to `rowCount`; empty
+groups can use `rowCount: 0`. Row and cell builders continue to receive
+original data-row indices. Indexed navigation to a collapsed row targets its
+group banner.
+
+```dart
+SSpreadsheet(
+  rowCount: 23,
+  columnCount: 1,
+  cellBuilder: (context, row, column) => Text('Row $row'),
+  rowGroups: const [
+    SSpreadsheetRowGroup(id: 'atco', title: 'ATCO', rowCount: 20),
+    SSpreadsheetRowGroup(id: 'atsa', title: 'ATSA', rowCount: 3),
+    SSpreadsheetRowGroup(id: 'other', title: 'Other', rowCount: 0),
+  ],
+  // Load this set from application storage before building the sheet.
+  collapsedRowGroupIds: collapsedIds,
+  onRowGroupToggled: (id, collapsed) {
+    setState(() {
+      collapsedIds = {...collapsedIds};
+      if (collapsed) {
+        collapsedIds.add(id);
+      } else {
+        collapsedIds.remove(id);
+      }
+    });
+    saveCollapsedIds(collapsedIds);
+  },
+)
+```
+
+Omit `collapsedRowGroupIds` for locally managed state and use each group's
+`initiallyCollapsed` to choose its initial value. Controlled state takes
+precedence over that initial value; persist IDs in the application, not the
+spreadsheet.
 
 ### Material UI (v7+)
 

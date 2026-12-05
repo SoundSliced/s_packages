@@ -241,22 +241,22 @@ EOF
 
 # Check for uncommitted changes and commit
 commit_changes() {
-    local has_changes=false
-    git diff --quiet 2>/dev/null || has_changes=true
-    git diff --cached --quiet 2>/dev/null || has_changes=true
-    [[ -n "$(git ls-files --others --exclude-standard 2>/dev/null)" ]] && has_changes=true
-    
-    if [[ "$has_changes" == false ]]; then
-        print_info "Working directory clean, nothing to commit"
+    if ! git diff --cached --quiet; then
+        print_error "The index contains staged changes; review them before releasing."
+        return 1
+    fi
+
+    print_info "Committing changes..."
+    git add -A -- "$@"
+    if git diff --cached --quiet; then
+        print_info "No changes in the specified release paths."
         return 0
     fi
-    
-    print_info "Committing changes..."
-    git add -A
-    git commit -m "Release version $VERSION
+    git commit --only -m "Release version $VERSION
 
-- Updated version, documentation, and configuration
-- Organized scripts and added .gitattributes/.pubignore" || print_warning "Nothing to commit"
+- Updated version, documentation, and package changes
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>" -- "$@"
     return 0
 }
 
@@ -445,12 +445,16 @@ run_verification() {
     print_info "Running tests..."
     flutter test || { print_error "Tests failed"; exit 1; }
     
-    print_info "Formatting code..."
-    dart format .
-    
-    print_info "Running dry-run publish..."
-    flutter pub get
-    flutter pub publish --dry-run || { print_error "Dry-run failed"; exit 1; }
+    print_info "Checking formatting of release Dart files..."
+    local dart_files=() path
+    for path in "$@"; do
+        if [[ "$path" == *.dart && -f "$path" ]]; then
+            dart_files+=("$path")
+        fi
+    done
+    if (( ${#dart_files[@]} > 0 )); then
+        dart format --output=none --set-exit-if-changed "${dart_files[@]}"
+    fi
     
     print_success "Verification complete!"
     return 0
@@ -522,8 +526,14 @@ create_github_repo() {
             gh repo create "$repo" --public --description "$DESCRIPTION"
         fi
         
-        git remote remove origin 2>/dev/null || true
-        git remote add origin "$remote_url"
+        local existing_remote
+        existing_remote=$(git remote get-url origin 2>/dev/null || true)
+        if [[ -z "$existing_remote" ]]; then
+            git remote add origin "$remote_url"
+        elif [[ "$existing_remote" != "$remote_url" ]]; then
+            print_error "Existing origin differs from $remote_url; refusing to replace it."
+            return 1
+        fi
         git push -u origin main
     else
         # Fallback to GitHub API
@@ -542,8 +552,14 @@ create_github_repo() {
                 "https://api.github.com/user/repos"
         fi
         
-        git remote remove origin 2>/dev/null || true
-        git remote add origin "$remote_url"
+        local existing_remote
+        existing_remote=$(git remote get-url origin 2>/dev/null || true)
+        if [[ -z "$existing_remote" ]]; then
+            git remote add origin "$remote_url"
+        elif [[ "$existing_remote" != "$remote_url" ]]; then
+            print_error "Existing origin differs from $remote_url; refusing to replace it."
+            return 1
+        fi
         git push -u origin main
     fi
     
@@ -597,12 +613,23 @@ main() {
     echo "Flutter Package Release & Publish Script"
     echo "========================================"
     
-    # Initialize
+    if (( $# == 0 )); then
+        print_error "Pass explicit repository-relative release paths."
+        exit 1
+    fi
+    if ! git diff --cached --quiet; then
+        print_error "The index contains staged changes; review them before releasing."
+        exit 1
+    fi
+
+    # Existing repositories must not have unrelated files rewritten.
     get_package_info
-    organize_shell_scripts
-    ensure_gitignore
-    ensure_gitattributes
-    ensure_pubignore
+    if [[ ! -d .git ]]; then
+        organize_shell_scripts
+        ensure_gitignore
+        ensure_gitattributes
+        ensure_pubignore
+    fi
     
     # Optional package rename
     rename_package
@@ -621,7 +648,9 @@ main() {
         exit 1
     fi
     
-    update_github_username "$USERNAME" "$old_username"
+    if [[ "$USERNAME" != "$old_username" ]]; then
+        update_github_username "$USERNAME" "$old_username"
+    fi
     
     # Version update
     read -rp "Version [$VERSION]: " new_version
@@ -644,10 +673,11 @@ main() {
     echo ""
     
     # Execute steps
-    commit_changes
-    if confirm "Run verification?" y; then
-        run_verification
-    fi
+    run_verification "$@"
+    commit_changes "$@"
+    print_info "Running dry-run publish..."
+    flutter pub get
+    flutter pub publish --dry-run || { print_error "Dry-run failed"; exit 1; }
     if confirm "Setup GitHub repository?" y; then
         create_github_repo
     fi
@@ -658,7 +688,7 @@ main() {
         create_github_release
     fi
     
-    print_success "All done! Package released and published."
+    print_success "Release workflow finished. Check the selected publishing steps above."
 }
 
 main "$@"

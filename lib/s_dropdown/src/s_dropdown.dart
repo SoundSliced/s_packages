@@ -896,6 +896,20 @@ class _SDropdownState extends State<SDropdown> {
     }
   }
 
+  /// Returns the label shown for [value]: its matching entry in
+  /// [SDropdown.customItemsNamesDisplayed] when provided (and non-empty),
+  /// otherwise the raw value itself.
+  String _displayTextFor(String value) {
+    final int index = widget.items.indexOf(value);
+    final List<String> customNames = widget.customItemsNamesDisplayed;
+    if (index >= 0 &&
+        customNames.length > index &&
+        customNames[index].isNotEmpty) {
+      return customNames[index];
+    }
+    return value;
+  }
+
   List<_DropdownOption> _computeVisibleOptions() {
     final List<_DropdownOption> result = [];
     final List<String> items = widget.items;
@@ -1309,9 +1323,9 @@ class _SDropdownState extends State<SDropdown> {
                 Expanded(
                   child: Text(
                     (_currentSelection != null
-                            ? widget.selectedItemText
+                            ? (widget.selectedItemText ??
+                                  _displayTextFor(_currentSelection!))
                             : null) ??
-                        _currentSelection ??
                         widget.hintText ??
                         'Select an option',
                     style: _currentSelection != null

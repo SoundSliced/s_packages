@@ -1,4 +1,5 @@
 import 'dart:async' show Timer;
+import 'dart:math' as math;
 
 import '../../src/web_renderer_advisor.dart';
 
@@ -39,6 +40,59 @@ typedef SSpreadsheetRowHeightBuilder = double Function(int rowIndex);
 
 /// Resolves a column width for [columnIndex].
 typedef SSpreadsheetColumnWidthBuilder = double Function(int columnIndex);
+
+/// A contiguous band of body rows shown under a full-width group banner.
+///
+/// Pass a list of these to [SSpreadsheet.rowGroups]. Groups are laid out in
+/// order and must together cover every row exactly once: the first group
+/// starts at row `0` and the [rowCount]s sum to [SSpreadsheet.rowCount].
+/// Row indices handed to the cell/row-header builders stay *data* indices —
+/// banners are not rows and never shift them.
+@immutable
+class SSpreadsheetRowGroup {
+  /// Stable identity, used to remember the collapsed state across rebuilds.
+  final Object id;
+
+  /// Label shown in the default banner.
+  final String title;
+
+  /// Number of consecutive body rows that belong to this group.
+  final int rowCount;
+
+  /// Optional short text shown as a badge after [title] (e.g. a count).
+  /// Defaults to [rowCount] when `null`; pass an empty string to hide it.
+  final String? badge;
+
+  /// Height of the banner, in logical pixels.
+  final double headerHeight;
+
+  /// Whether the group starts collapsed the first time the sheet sees [id].
+  final bool initiallyCollapsed;
+
+  const SSpreadsheetRowGroup({
+    required this.id,
+    required this.title,
+    required this.rowCount,
+    this.badge,
+    this.headerHeight = 32,
+    this.initiallyCollapsed = false,
+  }) : assert(rowCount >= 0, 'rowCount must be >= 0'),
+       assert(headerHeight > 0, 'headerHeight must be > 0');
+}
+
+/// Builds the content of a row-group banner. The sheet wraps the result in a
+/// tappable [SInkButton] that toggles [isCollapsed], so the builder only draws.
+typedef SSpreadsheetRowGroupHeaderBuilder = Widget Function(
+  BuildContext context,
+  SSpreadsheetRowGroup group,
+  bool isCollapsed,
+);
+
+/// Reports that the user collapsed or expanded a row group.
+typedef SSpreadsheetRowGroupToggled = void Function(
+  Object groupId,
+  bool isCollapsed,
+);
 
 /// Reports synchronized horizontal scroll metrics.
 typedef SSpreadsheetHorizontalMetricsChanged = void Function(
@@ -1275,6 +1329,37 @@ class SSpreadsheet extends StatefulWidget {
   /// them too, since the caller clearly intends the sheet to be zoomable.
   final bool enableZoomGestures;
 
+  // --- Row groups ---
+
+  /// Optional banded grouping of the body rows. Each group draws a
+  /// full-width banner above its rows; tapping the banner collapses or
+  /// expands the group. See [SSpreadsheetRowGroup] for the coverage rules.
+  final List<SSpreadsheetRowGroup>? rowGroups;
+
+  /// Custom banner content. When `null` a default banner is drawn: a chevron
+  /// (`^` expanded / `v` collapsed), the [SSpreadsheetRowGroup.title] and a
+  /// badge.
+  final SSpreadsheetRowGroupHeaderBuilder? rowGroupHeaderBuilder;
+
+  /// Pins banners while scrolling: the banner of the group at the top of the
+  /// viewport sticks to the top (and is pushed off by the next one), and the
+  /// banners of groups still below the viewport are stacked at its bottom so
+  /// every group stays reachable.
+  final bool stickyRowGroupHeaders;
+
+  /// Whether tapping a banner collapses/expands its group.
+  final bool collapsibleRowGroups;
+
+  /// Controlled collapsed group IDs, or `null` to let the sheet own state.
+  ///
+  /// In controlled mode [onRowGroupToggled] reports the requested change;
+  /// rebuild with an updated set to apply it. [SSpreadsheetRowGroup.initiallyCollapsed]
+  /// applies only in uncontrolled mode.
+  final Set<Object>? collapsedRowGroupIds;
+
+  /// Called after the user toggles a group.
+  final SSpreadsheetRowGroupToggled? onRowGroupToggled;
+
   const SSpreadsheet({
     super.key,
     required this.rowCount,
@@ -1335,6 +1420,13 @@ class SSpreadsheet extends StatefulWidget {
     this.maxZoom = SSpreadsheetZoomController.defaultMaxZoom,
     this.onZoomChanged,
     this.enableZoomGestures = false,
+    // Row group params
+    this.rowGroups,
+    this.rowGroupHeaderBuilder,
+    this.stickyRowGroupHeaders = true,
+    this.collapsibleRowGroups = true,
+    this.collapsedRowGroupIds,
+    this.onRowGroupToggled,
   }) : assert(rowCount >= 0, 'rowCount must be >= 0'),
        assert(columnCount >= 0, 'columnCount must be >= 0'),
        assert(rowHeaderWidth >= 0, 'rowHeaderWidth must be >= 0'),
@@ -1612,7 +1704,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     double newZoom,
   ) {
     final headerH = widget.showColumnHeader ? widget.headerHeight : 0.0;
-    final rowHeaderW = widget.rowHeaderWidth;
+    final rowHeaderW = _hasRowGroups && widget.rowHeaderBuilder == null
+        ? 0.0
+        : widget.rowHeaderWidth;
 
     final vController = _verticalIndexedController.controller;
     final hController = widget.horizontalSyncController?.value.controller;
@@ -1670,6 +1764,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     super.initState();
     SPackagesWebRenderer.debugAdviseSkwasm();
     _horizontalSyncGroup = SyncScrollControllerGroup();
+    if (_hasRowGroups) {
+      _verticalIndexedController.setIndexMapping(this, _groupedRowMapping);
+    }
     // Seed the pre-change factor so the very first anchored zoom has a
     // starting point to map the pointer's content position from.
     _appliedZoom = _zoomController.zoom;
@@ -1686,6 +1783,15 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   @override
   void didUpdateWidget(SSpreadsheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.verticalIndexedController !=
+            widget.verticalIndexedController ||
+        (oldWidget.rowGroups == null) != (widget.rowGroups == null)) {
+      (oldWidget.verticalIndexedController ?? _ownedVerticalIndexedController)
+          ?.clearIndexMapping(this);
+      if (_hasRowGroups) {
+        _verticalIndexedController.setIndexMapping(this, _groupedRowMapping);
+      }
+    }
     _configureZoomController(oldWidget);
     if (oldWidget.includeDefaultKeystrokeShortcuts !=
             widget.includeDefaultKeystrokeShortcuts ||
@@ -1739,6 +1845,8 @@ class SSpreadsheetState extends State<SSpreadsheet> {
   void dispose() {
     _keystrokeHudTimer?.cancel();
     _keystrokeHudTimer = null;
+    (widget.verticalIndexedController ?? _ownedVerticalIndexedController)
+        ?.clearIndexMapping(this);
     _ownedVerticalIndexedController?.dispose();
     widget.zoomController?.removeListener(_onZoomChanged);
     _disposeOwnedZoomController();
@@ -1749,6 +1857,361 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
   double _rowHeightAt(int rowIndex) =>
       widget.rowHeightBuilder?.call(rowIndex) ?? 92;
+
+  // ======= Row groups =======
+
+  final Set<Object> _collapsedGroupIds = <Object>{};
+  final Set<Object> _seenGroupIds = <Object>{};
+
+  /// Body slots (banners + visible data rows) of the last build, when
+  /// [SSpreadsheet.rowGroups] is set.
+  List<_BodyEntry>? _groupedEntries;
+
+  bool get _hasRowGroups => widget.rowGroups != null;
+
+  ({int index, int itemCount})? _groupedRowMapping(int rowIndex) {
+    if (rowIndex < 0 || rowIndex >= widget.rowCount) return null;
+    final entries = _groupedEntries ?? _computeGroupedEntries();
+    for (var i = 0; i < entries.length; i++) {
+      if (!entries[i].isBanner && entries[i].rowIndex == rowIndex) {
+        return (index: i, itemCount: entries.length);
+      }
+    }
+    var firstRow = 0;
+    for (
+      var groupIndex = 0;
+      groupIndex < widget.rowGroups!.length;
+      groupIndex++
+    ) {
+      final end = firstRow + widget.rowGroups![groupIndex].rowCount;
+      if (rowIndex < end) {
+        final index = entries.indexWhere(
+          (entry) => entry.isBanner && entry.groupIndex == groupIndex,
+        );
+        return index < 0 ? null : (index: index, itemCount: entries.length);
+      }
+      firstRow = end;
+    }
+    return null;
+  }
+
+  /// Whether the row group [groupId] is currently collapsed.
+  bool isRowGroupCollapsed(Object groupId) =>
+      (widget.collapsedRowGroupIds ?? _collapsedGroupIds).contains(groupId);
+
+  /// Collapses or expands the row group [groupId] programmatically.
+  /// Does not call [SSpreadsheet.onRowGroupToggled]. In controlled mode,
+  /// update [SSpreadsheet.collapsedRowGroupIds] instead.
+  void setRowGroupCollapsed(Object groupId, bool collapsed) {
+    if (widget.collapsedRowGroupIds != null) return;
+    if (isRowGroupCollapsed(groupId) == collapsed) return;
+    setState(() {
+      if (collapsed) {
+        _collapsedGroupIds.add(groupId);
+      } else {
+        _collapsedGroupIds.remove(groupId);
+      }
+    });
+    if (collapsed) _keepCollapsedBannerInView(groupId);
+  }
+
+  /// Toggles the row group [groupId] and reports it through
+  /// [SSpreadsheet.onRowGroupToggled].
+  void toggleRowGroup(Object groupId) {
+    final collapsed = !isRowGroupCollapsed(groupId);
+    setRowGroupCollapsed(groupId, collapsed);
+    widget.onRowGroupToggled?.call(groupId, collapsed);
+  }
+
+  /// After collapsing a group whose banner was pinned at the top, scrolls
+  /// back so that banner sits at the top instead of jumping past it.
+  void _keepCollapsedBannerInView(Object groupId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final controller = _verticalIndexedController.controller;
+      if (!controller.hasClients) return;
+      final entries = _groupedEntries;
+      if (entries == null) return;
+      final banner = entries.firstWhere(
+        (e) => e.isBanner && widget.rowGroups![e.groupIndex!].id == groupId,
+        orElse: () => const _BodyEntry.none(),
+      );
+      if (!banner.isBanner) return;
+      if (controller.offset > banner.top) _jumpTo(controller, banner.top);
+    });
+  }
+
+  /// Registers newly seen groups (honouring `initiallyCollapsed`) and lays
+  /// out the banner/row slots of the body list.
+  List<_BodyEntry> _computeGroupedEntries() {
+    final groups = widget.rowGroups!;
+    assert(
+      groups.fold<int>(0, (sum, g) => sum + g.rowCount) == widget.rowCount,
+      'SSpreadsheet.rowGroups must cover every row exactly once: the sum of '
+      'their rowCount must equal rowCount (${widget.rowCount}).',
+    );
+    assert(
+      groups.map((group) => group.id).toSet().length == groups.length,
+      'SSpreadsheet.rowGroups must have unique IDs.',
+    );
+    final entries = <_BodyEntry>[];
+    var top = 0.0;
+    var row = 0;
+    for (var g = 0; g < groups.length; g++) {
+      final group = groups[g];
+      if (_seenGroupIds.add(group.id) && group.initiallyCollapsed) {
+        _collapsedGroupIds.add(group.id);
+      }
+      entries.add(_BodyEntry.banner(g, top, group.headerHeight));
+      top += group.headerHeight;
+      final collapsed = isRowGroupCollapsed(group.id);
+      for (var i = 0; i < group.rowCount && row < widget.rowCount; i++) {
+        if (!collapsed) {
+          final h = _rowHeightAt(row);
+          entries.add(_BodyEntry.row(row, top, h));
+          top += h;
+        }
+        row++;
+      }
+    }
+    return entries;
+  }
+
+  /// Data-row slots, in display order, with their content-space top offset.
+  /// Without row groups this is every row; with them, banners and the rows
+  /// of collapsed groups are skipped.
+  Iterable<_BodyEntry> _rowSlots() sync* {
+    if (_hasRowGroups) {
+      final entries = _groupedEntries ?? _computeGroupedEntries();
+      for (final e in entries) {
+        if (!e.isBanner) yield e;
+      }
+      return;
+    }
+    var top = 0.0;
+    for (var row = 0; row < widget.rowCount; row++) {
+      final h = _rowHeightAt(row);
+      yield _BodyEntry.row(row, top, h);
+      top += h;
+    }
+  }
+
+  Key _groupedKeyAt(int index) {
+    final entry = _groupedEntries![index];
+    if (entry.isBanner) {
+      return ValueKey<Object>((
+        '__s_spreadsheet_group__',
+        widget.rowGroups![entry.groupIndex!].id,
+      ));
+    }
+    return widget.rowKeyBuilder?.call(entry.rowIndex) ??
+        ValueKey<Object>(('__s_spreadsheet_row__', entry.rowIndex));
+  }
+
+  Widget _buildDefaultGroupBanner(
+    BuildContext context,
+    SSpreadsheetRowGroup group,
+    bool isCollapsed,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final badge = group.badge ?? '${group.rowCount}';
+    return ColoredBox(
+      color: scheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            AnimatedRotation(
+              duration: const Duration(milliseconds: 200),
+              turns: isCollapsed ? 0.5 : 0.0,
+              child: Icon(
+                Icons.keyboard_arrow_up,
+                size: 18,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                group.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+            if (badge.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 1,
+                  ),
+                  child: Text(
+                    badge,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGroupBanner(BuildContext context, int groupIndex) {
+    final group = widget.rowGroups![groupIndex];
+    final collapsed = isRowGroupCollapsed(group.id);
+    Widget banner = SizedBox(
+      height: group.headerHeight,
+      width: double.infinity,
+      child:
+          widget.rowGroupHeaderBuilder?.call(context, group, collapsed) ??
+          _buildDefaultGroupBanner(context, group, collapsed),
+    );
+    if (widget.collapsibleRowGroups) {
+      banner = SInkButton(
+        scaleFactor: 1.0,
+        enableHapticFeedback: false,
+        onTap: (_) => toggleRowGroup(group.id),
+        child: banner,
+      );
+    }
+    return Semantics(
+      container: true,
+      button: widget.collapsibleRowGroups,
+      expanded: widget.collapsibleRowGroups ? !collapsed : null,
+      label: group.title,
+      child: banner,
+    );
+  }
+
+  /// Scrolls the body when the wheel/trackpad is used over a pinned banner,
+  /// which sits above (not inside) the scrollable list.
+  void _forwardPointerScroll(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) return;
+    final controller = _verticalIndexedController.controller;
+    if (!controller.hasClients) return;
+    _jumpTo(controller, controller.offset + event.scrollDelta.dy);
+  }
+
+  void _forwardDrag(DragUpdateDetails details) {
+    final controller = _verticalIndexedController.controller;
+    if (!controller.hasClients) return;
+    _jumpTo(controller, controller.offset - details.delta.dy);
+  }
+
+  Widget _pinnedBanner(BuildContext context, _BodyEntry entry, double top) {
+    final scheme = Theme.of(context).colorScheme;
+    return Positioned(
+      top: top,
+      left: 0,
+      right: 0,
+      height: entry.height,
+      child: Listener(
+        onPointerSignal: _forwardPointerScroll,
+        child: GestureDetector(
+          onVerticalDragUpdate: _forwardDrag,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: widget.backgroundColor ?? scheme.surface,
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.10),
+                  blurRadius: 4,
+                ),
+              ],
+            ),
+            child: _buildGroupBanner(context, entry.groupIndex!),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Map<int, double> _pinnedGroupPositions(
+    List<_BodyEntry> entries,
+    double offset,
+    double viewport,
+  ) {
+    final banners = [
+      for (final e in entries)
+        if (e.isBanner) e,
+    ];
+    final positions = <int, double>{};
+    var current = -1;
+    for (var k = 0; k < banners.length; k++) {
+      if (banners[k].top <= offset) {
+        current = k;
+      } else {
+        break;
+      }
+    }
+    var topOccupied = 0.0;
+    if (current >= 0 && banners[current].top < offset) {
+      final cur = banners[current];
+      final y = current + 1 < banners.length
+          ? math.min(0.0, banners[current + 1].top - offset - cur.height)
+          : 0.0;
+      positions[cur.groupIndex!] = y;
+      topOccupied = math.max(0.0, y + cur.height);
+    }
+    var stacked = 0.0;
+    for (var k = banners.length - 1; k > current; k--) {
+      final banner = banners[k];
+      stacked += banner.height;
+      final slot = viewport - stacked;
+      if (slot < topOccupied || banner.top - offset <= slot) break;
+      positions[banner.groupIndex!] = slot;
+    }
+    return positions;
+  }
+
+  /// Pins the current banner and stacks later banners at the bottom.
+  Widget _buildStickyGroupOverlay(List<_BodyEntry> entries) {
+    final banners = [
+      for (final e in entries)
+        if (e.isBanner) e,
+    ];
+    if (banners.isEmpty) return const SizedBox.shrink();
+    final controller = _verticalIndexedController.controller;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewport = constraints.maxHeight;
+        return ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final s = controller.hasClients ? controller.offset : 0.0;
+            final positions = _pinnedGroupPositions(entries, s, viewport);
+            return Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                for (final banner in banners)
+                  if (positions[banner.groupIndex] case final y?)
+                    _pinnedBanner(context, banner, y),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
 
   double _columnWidthAt(int columnIndex) =>
       widget.columnWidthBuilder?.call(columnIndex) ?? 180;
@@ -2221,11 +2684,11 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     if (end <= start) return const [];
     var top = 0.0;
     final indices = <int>[];
-    for (var row = 0; row < widget.rowCount; row++) {
-      final bottom = top + _rowHeightAt(row);
-      if (bottom > start && top < end) indices.add(row);
+    for (final slot in _rowSlots()) {
+      top = slot.top;
+      final bottom = top + slot.height;
+      if (bottom > start && top < end) indices.add(slot.rowIndex);
       if (top >= end) break;
-      top = bottom;
     }
     return indices;
   }
@@ -2271,6 +2734,9 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     final boxHeight = zoomFactor == 1.0
         ? viewportHeight
         : viewportHeight / zoomFactor;
+    final padding = _hasRowGroups
+        ? widget.padding.resolve(Directionality.of(context))
+        : EdgeInsets.zero;
 
     // --- Vertical: find hit row ---
     final vController = _verticalIndexedController.controller;
@@ -2280,8 +2746,8 @@ class SSpreadsheetState extends State<SSpreadsheet> {
         : 0.0;
 
     // Content-space Y = viewport Y minus header, plus scroll offset.
-    final contentY = localY - headerH + vOffset;
-    final dataViewportHeight = boxHeight - headerH;
+    final contentY = localY - padding.top - headerH + vOffset;
+    final dataViewportHeight = boxHeight - padding.vertical - headerH;
 
     int? rowIndex;
     double rowProgress = 0.0;
@@ -2293,16 +2759,20 @@ class SSpreadsheetState extends State<SSpreadsheet> {
     int? lastVisible;
 
     if (contentY >= 0 && totalRows > 0) {
-      double cumulative = 0.0;
-      for (int i = 0; i < totalRows; i++) {
-        final h = _rowHeightAt(i);
+      int? previousSlot;
+      int? lastSlot;
+      for (final slot in _rowSlots()) {
+        final i = slot.rowIndex;
+        final cumulative = slot.top;
+        final h = slot.height;
+        lastSlot = i;
         if (firstVisible == null && cumulative + h > vOffset) {
           firstVisible = i;
         }
         if (firstVisible != null &&
             lastVisible == null &&
             cumulative + h > vOffset + dataViewportHeight) {
-          lastVisible = i > 0 ? i - 1 : i;
+          lastVisible = previousSlot ?? i;
           // Handle the edge case where the last visible row is the very first row
           // that is partially visible at the bottom
           if (lastVisible < firstVisible) {
@@ -2314,24 +2784,49 @@ class SSpreadsheetState extends State<SSpreadsheet> {
           rowProgress = ((contentY - cumulative) / h).clamp(0.0, 1.0);
           break;
         }
-        cumulative += h;
+        previousSlot = i;
       }
+      // Grouped sheets may hide rows (collapsed groups): the last reachable
+      // row is the last *displayed* one.
+      final lastDisplayed = _hasRowGroups
+          ? _rowSlots().lastOrNull?.rowIndex
+          : totalRows - 1;
+      lastSlot = lastDisplayed ?? lastSlot;
       // If we never found a "last visible" because content fits entirely,
       // the last visible is the last existing row.
       if (firstVisible != null && lastVisible == null) {
-        lastVisible = totalRows - 1;
+        lastVisible = lastSlot;
       }
       // If contentY is beyond the last row, clamp to last row
-      if (rowIndex == null && totalRows > 0 && contentY >= 0) {
-        rowIndex = totalRows - 1;
+      if (rowIndex == null && lastSlot != null && contentY >= 0) {
+        rowIndex = lastSlot;
         rowProgress = 1.0;
       }
 
       canScrollUp = vOffset > vMinExtent;
-      canScrollDown = lastVisible != null && lastVisible < totalRows - 1;
+      canScrollDown =
+          lastVisible != null && lastSlot != null && lastVisible < lastSlot;
       if (rowIndex != null) {
         isFirstVisibleRow = firstVisible != null && rowIndex == firstVisible;
         isLastVisibleRow = lastVisible != null && rowIndex == lastVisible;
+      }
+      if (_hasRowGroups) {
+        final entries = _groupedEntries ?? _computeGroupedEntries();
+        final bodyY = localY - padding.top - headerH;
+        final positions = widget.stickyRowGroupHeaders
+            ? _pinnedGroupPositions(entries, vOffset, dataViewportHeight)
+            : <int, double>{};
+        final inBanner = entries.where((entry) => entry.isBanner).any((entry) {
+          final pinned = positions[entry.groupIndex];
+          final top = pinned ?? entry.top - vOffset;
+          return bodyY >= top && bodyY < top + entry.height;
+        });
+        if (bodyY < 0 || bodyY >= dataViewportHeight || inBanner) {
+          rowIndex = null;
+          rowProgress = 0;
+          isFirstVisibleRow = false;
+          isLastVisibleRow = false;
+        }
       }
     }
 
@@ -2344,8 +2839,8 @@ class SSpreadsheetState extends State<SSpreadsheet> {
         : 0.0;
 
     // Content-space X = viewport X minus row-header, plus horizontal offset.
-    final contentX = localX - rowHeaderW + hOffset;
-    final dataViewportWidth = boxWidth - rowHeaderW;
+    final contentX = localX - padding.left - rowHeaderW + hOffset;
+    final dataViewportWidth = boxWidth - padding.horizontal - rowHeaderW;
 
     int? columnIndex;
     double columnProgress = 0.0;
@@ -2513,6 +3008,7 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
   /// Builds the vanilla spreadsheet content (no keystroke wrapping).
   Widget _buildSpreadsheetContent() {
+    if (_hasRowGroups) return _buildGroupedSpreadsheetContent();
     final body = widget.rowCount == 0
         ? const SizedBox.shrink()
         : IndexScrollListViewBuilder(
@@ -2526,6 +3022,70 @@ class SSpreadsheetState extends State<SSpreadsheet> {
             itemBuilder: _buildBodyRow,
             onScrolledTo: (_) {},
           );
+
+    return Container(
+      color: widget.backgroundColor,
+      padding: widget.padding,
+      child: Column(
+        children: [
+          if (widget.showColumnHeader) _buildHeaderRow(),
+          Expanded(child: body),
+        ],
+      ),
+    );
+  }
+
+  /// [_buildSpreadsheetContent] for sheets with [SSpreadsheet.rowGroups]:
+  /// banners are interleaved with the rows of expanded groups, and an
+  /// optional overlay pins them while scrolling.
+  Widget _buildGroupedSpreadsheetContent() {
+    final entries = _groupedEntries = _computeGroupedEntries();
+    Widget body = entries.isEmpty
+        ? const SizedBox.shrink()
+        : IndexScrollListViewBuilder(
+            controller: _verticalIndexedController,
+            itemCount: entries.length,
+            physics: widget.verticalPhysics,
+            padding: EdgeInsets.zero,
+            enableRowAnimations: widget.enableRowAnimations,
+            itemKeyBuilder: _groupedKeyAt,
+            rowAnimationDuration: widget.rowAnimationDuration,
+            itemBuilder: (context, index) {
+              final entry = entries[index];
+              if (entry.isBanner) {
+                if (widget.stickyRowGroupHeaders) {
+                  final controller = _verticalIndexedController.controller;
+                  return ListenableBuilder(
+                    listenable: controller,
+                    builder: (context, _) {
+                      final positions = controller.hasClients
+                          ? _pinnedGroupPositions(
+                              entries,
+                              controller.offset,
+                              controller.position.viewportDimension,
+                            )
+                          : <int, double>{};
+                      if (positions.containsKey(entry.groupIndex)) {
+                        return SizedBox(height: entry.height);
+                      }
+                      return _buildGroupBanner(context, entry.groupIndex!);
+                    },
+                  );
+                }
+                return _buildGroupBanner(context, entry.groupIndex!);
+              }
+              return _buildBodyRow(context, entry.rowIndex);
+            },
+            onScrolledTo: (_) {},
+          );
+    if (widget.stickyRowGroupHeaders && entries.isNotEmpty) {
+      body = Stack(
+        children: [
+          Positioned.fill(child: body),
+          Positioned.fill(child: _buildStickyGroupOverlay(entries)),
+        ],
+      );
+    }
 
     return Container(
       color: widget.backgroundColor,
@@ -2617,6 +3177,31 @@ class SSpreadsheetState extends State<SSpreadsheet> {
 
 /// Reports that a horizontal strip has mounted ([isPrimary] marks the
 /// non-virtualised column header) or is about to dispose its controller.
+/// One vertical slot of a grouped sheet's body list: a group banner or a
+/// data row, with its content-space top offset and height.
+@immutable
+class _BodyEntry {
+  /// Index into [SSpreadsheet.rowGroups] for banners, `null` for rows.
+  final int? groupIndex;
+
+  /// Data row index for rows, `-1` for banners.
+  final int rowIndex;
+  final double top;
+  final double height;
+
+  const _BodyEntry.banner(int this.groupIndex, this.top, this.height)
+    : rowIndex = -1;
+  const _BodyEntry.row(this.rowIndex, this.top, this.height)
+    : groupIndex = null;
+  const _BodyEntry.none()
+    : groupIndex = null,
+      rowIndex = -1,
+      top = 0,
+      height = 0;
+
+  bool get isBanner => groupIndex != null;
+}
+
 typedef _StripAttached = void Function(
   ScrollController controller, {
   required bool isPrimary,

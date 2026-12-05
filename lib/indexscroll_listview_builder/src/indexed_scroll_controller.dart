@@ -92,6 +92,32 @@ class IndexedScrollController {
   /// in-progress operations to detect if they've been superseded.
   int _scrollOperationVersion = 0;
 
+  Object? _indexMappingOwner;
+  ({int index, int itemCount})? Function(int index)? _indexMapping;
+
+  /// Maps consumer indices to list slots while [owner] is attached.
+  ///
+  /// This is intended for composite lists that insert non-data slots. The
+  /// owner must remove its mapping when detached.
+  void setIndexMapping(
+    Object owner,
+    ({int index, int itemCount})? Function(int index) mapping,
+  ) {
+    assert(
+      _indexMappingOwner == null || identical(_indexMappingOwner, owner),
+      'An IndexedScrollController cannot map indices for multiple lists.',
+    );
+    _indexMappingOwner = owner;
+    _indexMapping = mapping;
+  }
+
+  /// Removes the index mapping installed by [owner].
+  void clearIndexMapping(Object owner) {
+    if (!identical(_indexMappingOwner, owner)) return;
+    _indexMappingOwner = null;
+    _indexMapping = null;
+  }
+
   /// Provides access to the underlying [ScrollController].
   ///
   /// Use this to access standard scroll controller properties like
@@ -377,18 +403,21 @@ class IndexedScrollController {
 
     // Increment the operation version to cancel any in-progress scroll operations
     final currentVersion = ++_scrollOperationVersion;
+    final mapping = _indexMapping;
+    final mapped = mapping?.call(index);
+    if (mapping != null && mapped == null) return Future<void>.value();
 
     return PostFrame.postFrame(
       scrollControllers: [_scrollController],
       maxWaitFrames: maxFrameDelay ?? maxFramePasses,
       endOfFramePasses: endOfFrameDelay ?? endOfFramePasses,
       () => _scrollToIndex(
-        index,
+        mapped?.index ?? index,
         durationOverride: duration,
         curveOverride: curveOverride,
         alignmentOverride: alignmentOverride,
         alignmentPolicyOverride: alignmentPolicyOverride,
-        itemCount: itemCount,
+        itemCount: mapped?.itemCount ?? itemCount,
         operationVersion: currentVersion,
       ),
     );

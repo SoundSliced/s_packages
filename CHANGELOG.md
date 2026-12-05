@@ -1,3 +1,10 @@
+## 9.1.0
+
+### Enhancements and fixes
+
+- `SSpreadsheet` supports optional sticky, collapsible row groups, including empty groups. Stable group IDs and controlled collapse state let applications persist their choices; row builders and indexed navigation retain data-row indices.
+- `SDropdown` displays the selected item's `customItemsNamesDisplayed` label in its closed header, falling back to the value when no label is supplied.
+
 ## 9.0.1
 
 ### Fixes (`SDropdown`)
