@@ -29,6 +29,7 @@ import 'package:s_packages_example/screens/examples/s_metar_example_screen.dart'
 import 'package:s_packages_example/screens/examples/s_modal_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_modoverlay_interleaving_layers_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_offstage_example_screen.dart';
+import 'package:s_packages_example/screens/examples/s_email_attachment_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_screenshot_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_sidebar_example_screen.dart';
 import 'package:s_packages_example/screens/examples/s_spreadsheet_example_screen.dart';
@@ -75,6 +76,7 @@ class PackageExamplesRegistry {
     's_metar': () => const SMetarExampleScreen(),
     's_modal': () => const SModalExampleScreen(),
     's_offstage': () => const SOffstageExampleScreen(),
+    's_email_attachment': () => const SEmailAttachmentExampleScreen(),
     's_screenshot': () => const SScreenshotExampleScreen(),
     's_sidebar': () => const SSidebarExampleScreen(),
     's_spreadsheet': () => const SSpreadsheetExampleScreen(),

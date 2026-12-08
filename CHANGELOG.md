@@ -1,3 +1,11 @@
+## 9.2.0
+
+### New (`s_email_attachment`)
+
+- `SEmailAttachment.composeWithImage` copies a PNG to the clipboard and opens a `mailto:` draft in the user's own mail app in the same tap; the user pastes the image (⌘V / Ctrl+V) into the draft, where it becomes a real `image/png` part. Returns `false` when the image could not be copied so the app can fall back (for example to a download). Call it from the tap handler before any `await`. Web only; a no-op elsewhere.
+- `SEmailAttachment.mailtoUri` builds RFC 6068 `mailto:` URIs (`%20` for spaces, `%0D%0A` for line breaks).
+- `SEmailAttachment.canCopyImage` reports whether image clipboard writes are available.
+
 ## 9.1.1
 
 - `SSpreadsheet.rowGroupsStartIndex` allows ungrouped leading rows before the first sticky banner, preserving original row indices and existing grouping behavior.

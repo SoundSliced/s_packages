@@ -156,6 +156,11 @@ class _HomeScreenState extends State<HomeScreen> {
       category: 'Layout',
     ),
     PackageInfo(
+      name: 's_email_attachment',
+      description: 'Mail draft with an image ready to paste',
+      category: 'Utilities',
+    ),
+    PackageInfo(
       name: 's_screenshot',
       description: 'Screenshot utilities',
       category: 'Utilities',

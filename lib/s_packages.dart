@@ -15,6 +15,7 @@ export 's_connectivity/s_connectivity.dart';
 export 's_context_menu/s_context_menu.dart';
 export 's_disabled/s_disabled.dart';
 export 's_dropdown/s_dropdown.dart';
+export 's_email_attachment/s_email_attachment.dart';
 export 's_error_widget/s_error_widget.dart';
 export 's_expendable_menu/s_expendable_menu.dart';
 export 's_future_button/s_future_button.dart';

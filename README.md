@@ -3,7 +3,7 @@
 [![pub package](https://img.shields.io/pub/v/s_packages.svg?label=s_packages&color=blue)](https://pub.dev/packages/s_packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A comprehensive collection of **41 Flutter packages** designed to accelerate development with reusable UI components, utilities, and tools. Built for modern Flutter applications with Material Design 3 support.
+A comprehensive collection of **42 Flutter packages** designed to accelerate development with reusable UI components, utilities, and tools. Built for modern Flutter applications with Material Design 3 support.
 
 ![S Packages Example App](https://raw.githubusercontent.com/SoundSliced/s_packages/main/example/assets/example.gif)
 
@@ -20,7 +20,7 @@ Choose `s_packages` for performance-sensitive apps, and `s_packages_full` when o
 
 ## 📦 What's Included
 
-This unified package brings together 41 carefully crafted packages organized into 11 categories:
+This unified package brings together 42 carefully crafted packages organized into 11 categories:
 
 ### 🎨 UI Components (19 packages)
 - **[bubble_label](https://pub.dev/packages/bubble_label)** - Bubble-style labels for tags and badges
@@ -80,6 +80,7 @@ This unified package brings together 41 carefully crafted packages organized int
 ### 🛠️ Utilities
 - **[post_frame](https://pub.dev/packages/post_frame)** - Post-frame callbacks
 - **[s_screenshot](https://pub.dev/packages/s_screenshot)** - Screenshot capture
+- **s_email_attachment** - Open a draft in the user's own mail app with an image ready to paste (web)
 - **[s_time](https://pub.dev/packages/s_time)** - Time utilities
 - **[soundsliced_dart_extensions](https://pub.dev/packages/soundsliced_dart_extensions)** - Dart extensions
 
@@ -92,7 +93,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^9.1.1
+  s_packages: ^9.2.0
 ```
 
 Then run:
