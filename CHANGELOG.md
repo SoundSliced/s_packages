@@ -1,3 +1,7 @@
+## 9.2.1
+
+- `SEmailAttachment.composeWithImage` no longer hangs when the browser leaves the clipboard write unsettled - measured on Safari 27.2 with the document unfocused, where the promise neither resolved nor rejected. The wait is now bounded at 3 seconds and a timeout returns `false`, so the caller's fallback runs instead of waiting forever. Chromium rejects immediately in the same situation; both browsers copy normally when the page is focused.
+
 ## 9.2.0
 
 ### New (`s_email_attachment`)

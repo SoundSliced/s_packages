@@ -34,9 +34,18 @@ Future<bool> composeWithImage(Uri mailto, Uint8List pngBytes) async {
 
   if (write == null) return false;
   try {
-    await write.toDart;
-    return true;
+    // Safari can leave this promise unsettled: with the document unfocused it
+    // neither resolves nor rejects (measured on Safari 27.2). An unbounded wait
+    // would hang the caller, so the answer is bounded and a timeout counts as
+    // "not copied", letting the app fall back. Chromium rejects at once.
+    return await Future.any<bool>([
+      write.toDart.then((_) => true).catchError((_) => false),
+      Future<bool>.delayed(_copyTimeout, () => false),
+    ]);
   } catch (_) {
     return false;
   }
 }
+
+/// How long to wait for the clipboard write before reporting it copied: false.
+const Duration _copyTimeout = Duration(seconds: 3);

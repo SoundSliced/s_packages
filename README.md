@@ -93,7 +93,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  s_packages: ^9.2.0
+  s_packages: ^9.2.1
 ```
 
 Then run:
