@@ -1,3 +1,26 @@
+## 9.2.2
+
+### Performance (`indexscroll_listview_builder`)
+
+- The index registry no longer sizes itself to the highest index ever built. Built rows are stored in a sorted map with a reverse key lookup, so scrolling a 100k-row list costs the same memory as a 10-row list, unregistering a row that leaves the viewport is O(1) instead of a scan over every built index, and resolving an index for an unbuilt row is O(log n) instead of walking the registry.
+- `IndexScrollListViewBuilder` drops a row's cached widget when the row is disposed. The cache previously kept every widget it had ever built, growing with the number of distinct indices visited rather than with the viewport.
+- The builder no longer imports the `s_packages` barrel, removing a self-import cycle (it only needed `Timer` and `IndexedScrollTag`).
+- Scrolling to a row that is not built yet animates to the estimated offset with a short hop (at most 150 ms), then plays the single alignment animation instead of two full-length ones. Up to three hops are attempted, aligned animations are skipped when the offset already matches, and offset estimates are no longer re-animated when they land where the list already is.
+
+### Fixes (`indexscroll_listview_builder`)
+
+- Scrolling to an unbuilt index no longer snaps back to the nearest built row when the estimate does not reveal the target: the list stays at the estimated offset instead of animating backwards.
+- Row changes that arrive while a staggered removal or delayed insertion is in flight are replayed when that diff settles instead of being dropped, so the list no longer shows stale rows until the next `itemCount` change.
+- `IndexedScrollTag` re-registers when its `scrollKey` changes; previously the widget kept the key it was created with.
+- `onScrolledTo` (and `IndexedScrollController.programmaticScrollIndex`) is no longer emitted for an index that `setIndexMapping` maps to no list slot, so callers are not told a position was reached when nothing scrolled.
+- An empty list no longer requests index `-1` from `indexToScrollTo`/`numberOfOffsetedItemsPriorToSelectedItem`, and scrolling through a controller that has been disposed is a no-op instead of touching a disposed notifier.
+
+### Enhancements (`indexscroll_listview_builder`)
+
+- `IndexedScrollController.alignmentPolicy` and `scrollToIndex(alignmentPolicyOverride:)` now work. As in Flutter's `ScrollPosition.ensureVisible`, `explicit` always aligns the row, `keepVisibleAtStart` only scrolls when the row's leading edge is before the viewport start, and `keepVisibleAtEnd` only when its trailing edge is past the viewport end. The default remains alignment-always (`explicit`), which preserved the previous behaviour of every existing controller.
+- `IndexedScrollTag` gained an optional `onDisposed` callback (used internally by the builder's cache).
+- Corrected documented defaults: controller `duration` is 500 ms, `endOfFramePasses` 6 and `maxFramePasses` 12; `scrollToIndex`'s `maxFrameDelay`/`endOfFrameDelay` defaults are 12 and 6.
+
 ## 9.2.1
 
 - `SEmailAttachment.composeWithImage` no longer hangs when the browser leaves the clipboard write unsettled - measured on Safari 27.2 with the document unfocused, where the promise neither resolved nor rejected. The wait is now bounded at 3 seconds and a timeout returns `false`, so the caller's fallback runs instead of waiting forever. Chromium rejects immediately in the same situation; both browsers copy normally when the page is focused.

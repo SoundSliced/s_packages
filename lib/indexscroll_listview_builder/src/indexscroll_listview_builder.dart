@@ -1,9 +1,12 @@
+import 'dart:async';
+
 // Needed on Flutter 3.47.x, where widgets.dart does not export
 // ScrollCacheExtent; 3.50 does, hence the lint.
 // ignore: unnecessary_import
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
-import 'package:s_packages/s_packages.dart';
+import 'package:s_packages/indexscroll_listview_builder/src/indexed_scroll_child.dart';
+import 'package:s_packages/indexscroll_listview_builder/src/indexed_scroll_controller.dart';
 
 /// A highly customizable ListView.builder with built-in index-based scrolling capabilities.
 ///
@@ -401,6 +404,10 @@ class _IndexScrollListViewBuilderState
   /// is a no-op to prevent desynchronising [_currentKeys] from the AnimatedList.
   bool _isDiffInProgress = false;
 
+  /// Whether an update arrived while [_isDiffInProgress] was true; it is
+  /// replayed as soon as the in-flight diff finishes instead of being dropped.
+  bool _diffQueued = false;
+
   /// Generation counter incremented on each diff, reset, or disposal so
   /// in-flight staggered removal delays and timers are invalidated.
   int _diffGeneration = 0;
@@ -415,16 +422,10 @@ class _IndexScrollListViewBuilderState
       _scrollController = widget.controller!;
       _ownsController = false;
       // Subscribe to programmatic scroll events and forward to callback
-      _scrollController.programmaticScrollIndex.addListener(
-        _handleProgrammaticScroll,
-      );
+      _attachProgrammaticListener();
     } else {
       // Create and manage our own controller
-      _scrollController = IndexedScrollController(
-        alignment: widget.scrollAlignment ?? 0.2,
-        duration: widget.scrollAnimationDuration,
-        curve: Curves.easeOut,
-      );
+      _scrollController = _createInternalController();
       _ownsController = true;
     }
 
@@ -434,10 +435,31 @@ class _IndexScrollListViewBuilderState
     // Seed the key list for AnimatedList bookkeeping (if animations enabled)
     if (widget.enableRowAnimations) {
       _animatedListInitialised = true;
-      for (int i = 0; i < widget.itemCount; i++) {
-        _currentKeys.add(_rowKey(i));
-      }
+      _seedCurrentKeys();
     }
+  }
+
+  /// Creates the controller used when the caller does not provide one.
+  IndexedScrollController _createInternalController() =>
+      IndexedScrollController(
+        alignment: widget.scrollAlignment ?? 0.2,
+        duration: widget.scrollAnimationDuration,
+        curve: Curves.easeOut,
+      );
+
+  void _attachProgrammaticListener() => _scrollController
+      .programmaticScrollIndex
+      .addListener(_handleProgrammaticScroll);
+
+  void _detachProgrammaticListener() => _scrollController
+      .programmaticScrollIndex
+      .removeListener(_handleProgrammaticScroll);
+
+  /// Rebuilds [_currentKeys] from the current [IndexScrollListViewBuilder.itemCount].
+  void _seedCurrentKeys() {
+    _currentKeys
+      ..clear()
+      ..addAll(List.generate(widget.itemCount, _rowKey));
   }
 
   void _handleProgrammaticScroll() {
@@ -473,10 +495,10 @@ class _IndexScrollListViewBuilderState
   /// 3. Triggers auto-scroll if an index is specified
   void initializeAll() {
     // Ensure offset doesn't exceed item count to prevent out-of-bounds errors
-    numberOfOffsetedItemsPriorToSelectedItem =
-        widget.numberOfOffsetedItemsPriorToSelectedItem >= widget.itemCount
-        ? widget.itemCount - 1
-        : widget.numberOfOffsetedItemsPriorToSelectedItem;
+    final maxOffset = widget.itemCount > 0 ? widget.itemCount - 1 : 0;
+    numberOfOffsetedItemsPriorToSelectedItem = widget
+        .numberOfOffsetedItemsPriorToSelectedItem
+        .clamp(0, maxOffset);
 
     // Set the target index from widget property
     indexToScrollTo = widget.indexToScrollTo;
@@ -496,18 +518,16 @@ class _IndexScrollListViewBuilderState
   ///
   /// The offset allows showing items before the target, providing better context.
   void _autoScroll() {
-    // Calculate the effective index with offset applied
-    // If no target, default to 0
-    // Otherwise, subtract offset and clamp to [0, itemCount-1]
-    int ind = indexToScrollTo == null
-        ? 0
-        : (indexToScrollTo! - numberOfOffsetedItemsPriorToSelectedItem) < 0
-        ? 0 // Clamp to start of list
-        : (indexToScrollTo! - numberOfOffsetedItemsPriorToSelectedItem) >=
-              widget.itemCount
-        ? widget.itemCount -
-              1 // Clamp to end of list
-        : indexToScrollTo! - numberOfOffsetedItemsPriorToSelectedItem;
+    final target = indexToScrollTo;
+    if (target == null || widget.itemCount <= 0) {
+      return;
+    }
+
+    // Show the configured number of rows before the target, clamped to bounds.
+    final ind = (target - numberOfOffsetedItemsPriorToSelectedItem).clamp(
+      0,
+      widget.itemCount - 1,
+    );
 
     // Initiate the scroll operation with configured parameters
     _scrollController.scrollToIndex(
@@ -521,13 +541,11 @@ class _IndexScrollListViewBuilderState
     // Inform parent that a declarative scroll was initiated to the target index
     // Note: we report the requested indexToScrollTo, not the offset-adjusted `ind`.
     // Defer to post-frame to avoid setState during build.
-    if (indexToScrollTo != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          widget.onScrolledTo(indexToScrollTo!);
-        }
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.onScrolledTo(target);
+      }
+    });
   }
 
   @override
@@ -541,13 +559,12 @@ class _IndexScrollListViewBuilderState
       _pendingInsertionTimer = null;
       _pendingInsertionNewKeys = null;
       _isDiffInProgress = false;
+      _diffQueued = false;
       _builtWidgets.clear();
       _currentKeys.clear();
       if (widget.enableRowAnimations) {
         _animatedListInitialised = true;
-        for (int i = 0; i < widget.itemCount; i++) {
-          _currentKeys.add(_rowKey(i));
-        }
+        _seedCurrentKeys();
       } else {
         _animatedListInitialised = false;
       }
@@ -572,34 +589,24 @@ class _IndexScrollListViewBuilderState
     // Case 1: New external controller provided
     if (widget.controller != null &&
         !identical(widget.controller, _scrollController)) {
-      // Dispose old controller if we owned it, or detach listener from old external one
+      // Dispose old controller if we owned it, or detach from the old one
       if (_ownsController) {
         _scrollController.dispose();
       } else {
-        _scrollController.programmaticScrollIndex.removeListener(
-          _handleProgrammaticScroll,
-        );
+        _detachProgrammaticListener();
       }
       // Switch to the new external controller
       _scrollController = widget.controller!;
       _ownsController = false;
-      _scrollController.programmaticScrollIndex.addListener(
-        _handleProgrammaticScroll,
-      );
+      _attachProgrammaticListener();
       initializeAll();
     }
     // Case 2: External controller removed, need to create our own
     else if (widget.controller == null && !_ownsController) {
       // Detach listener from the old external controller
-      _scrollController.programmaticScrollIndex.removeListener(
-        _handleProgrammaticScroll,
-      );
+      _detachProgrammaticListener();
       // Create a new internal controller
-      _scrollController = IndexedScrollController(
-        alignment: widget.scrollAlignment ?? 0.2,
-        duration: widget.scrollAnimationDuration,
-        curve: Curves.easeOut,
-      );
+      _scrollController = _createInternalController();
       _ownsController = true;
       // No external controller, ensure listener is not attached
       initializeAll();
@@ -663,15 +670,14 @@ class _IndexScrollListViewBuilderState
     _pendingInsertionTimer = null;
     _pendingInsertionNewKeys = null;
     _isDiffInProgress = false;
+    _diffQueued = false;
     // Only dispose the controller if we created it internally
     // External controllers are managed by their owner, not by us
     if (_ownsController) {
       _scrollController.dispose();
     } else {
       // Detach listener from external controller if present
-      _scrollController.programmaticScrollIndex.removeListener(
-        _handleProgrammaticScroll,
-      );
+      _detachProgrammaticListener();
     }
 
     super.dispose();
@@ -698,10 +704,18 @@ class _IndexScrollListViewBuilderState
       return KeyedSubtree(key: ValueKey('exiting_row_$index'), child: cached);
     }
 
-    final built = IndexedScrollTag(
+    late final Widget built;
+    built = IndexedScrollTag(
       key: _rowKey(index),
       controller: _scrollController,
       index: index,
+      onDisposed: () {
+        // Drop the cached widget once its row leaves the tree, so the cache
+        // follows the viewport instead of every index ever visited.
+        if (identical(_builtWidgets[index], built)) {
+          _builtWidgets.remove(index);
+        }
+      },
       child: widget.itemBuilder(context, index),
     );
     _builtWidgets[index] = built;
@@ -760,10 +774,13 @@ class _IndexScrollListViewBuilderState
   /// 2. Insertions are delayed until after all removals finish animating
   ///    (clean "old leave → new arrive" sequence).
   void _applyKeyBasedAnimatedListDiff() {
-    // Guard: if a previous diff is still in progress (staggered removals or
-    // delayed insertions pending), skip this call to avoid desynchronising
-    // _currentKeys from the AnimatedList's internal state.
-    if (_isDiffInProgress) return;
+    // A diff cannot be interleaved with one already in flight without
+    // desynchronising _currentKeys from the AnimatedList's internal state, so
+    // remember the update and replay it once the in-flight diff settles.
+    if (_isDiffInProgress) {
+      _diffQueued = true;
+      return;
+    }
 
     // Cancel any pending insertion from a previous diff call.
     _pendingInsertionTimer?.cancel();
@@ -837,6 +854,7 @@ class _IndexScrollListViewBuilderState
             // themselves).
             if (isLast && _pendingInsertionTimer == null) {
               _isDiffInProgress = false;
+              _flushQueuedDiff();
             }
           });
         }
@@ -902,19 +920,29 @@ class _IndexScrollListViewBuilderState
         if (!mounted || generation != _diffGeneration) {
           _pendingInsertionNewKeys = null;
           _isDiffInProgress = false;
+          _flushQueuedDiff();
           return;
         }
         final s = _animatedListKey.currentState;
         if (s == null) {
           _pendingInsertionNewKeys = null;
           _isDiffInProgress = false;
+          _flushQueuedDiff();
           return;
         }
         _performInsertions(s, insertions, _pendingInsertionNewKeys ?? newKeys);
         _pendingInsertionNewKeys = null;
         _isDiffInProgress = false;
+        _flushQueuedDiff();
       });
     }
+  }
+
+  /// Replays an update that arrived while a diff was in flight.
+  void _flushQueuedDiff() {
+    if (!_diffQueued || !mounted) return;
+    _diffQueued = false;
+    _applyKeyBasedAnimatedListDiff();
   }
 
   /// Inserts items into the [AnimatedList] and updates [_currentKeys].
@@ -974,9 +1002,8 @@ class _IndexScrollListViewBuilderState
     _pendingInsertionTimer = null;
     _pendingInsertionNewKeys = null;
     _isDiffInProgress = false;
-    _currentKeys
-      ..clear()
-      ..addAll(List.generate(widget.itemCount, _rowKey));
+    _diffQueued = false;
+    _seedCurrentKeys();
     _builtWidgets.clear();
 
     final retiring = _animatedListKey;
@@ -993,6 +1020,7 @@ class _IndexScrollListViewBuilderState
   @override
   Widget build(BuildContext context) {
     final useAnimated = widget.enableRowAnimations;
+    final axis = widget.scrollDirection ?? Axis.vertical;
 
     // Wrap in LayoutBuilder to detect unbounded constraints
     // This is necessary to automatically handle shrinkWrap when needed
@@ -1005,12 +1033,9 @@ class _IndexScrollListViewBuilderState
         //   (vertical scroll with infinite height, or horizontal scroll with infinite width)
         final bool needsShrinkWrap =
             widget.shrinkWrap ??
-            (constraints.maxHeight == double.infinity &&
-                    (widget.scrollDirection ?? Axis.vertical) ==
-                        Axis.vertical) ||
-                (constraints.maxWidth == double.infinity &&
-                    (widget.scrollDirection ?? Axis.vertical) ==
-                        Axis.horizontal);
+            (axis == Axis.vertical
+                ? constraints.maxHeight == double.infinity
+                : constraints.maxWidth == double.infinity);
 
         // Build the core list — either AnimatedList or ListView.builder
         Widget listWidget;
@@ -1019,7 +1044,7 @@ class _IndexScrollListViewBuilderState
             key: _animatedListKey,
             initialItemCount: widget.itemCount,
             controller: _scrollController.controller,
-            scrollDirection: widget.scrollDirection ?? Axis.vertical,
+            scrollDirection: axis,
             physics: widget.physics ?? const BouncingScrollPhysics(),
             shrinkWrap: needsShrinkWrap,
             padding: widget.padding ?? EdgeInsets.zero,
@@ -1031,7 +1056,7 @@ class _IndexScrollListViewBuilderState
             padding: widget.padding ?? EdgeInsets.zero,
             controller: _scrollController.controller,
             itemCount: widget.itemCount,
-            scrollDirection: widget.scrollDirection ?? Axis.vertical,
+            scrollDirection: axis,
             physics: widget.physics ?? const BouncingScrollPhysics(),
             shrinkWrap: needsShrinkWrap,
             scrollCacheExtent: const ScrollCacheExtent.pixels(500),

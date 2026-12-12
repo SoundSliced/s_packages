@@ -44,6 +44,7 @@ class IndexedScrollTag extends StatefulWidget {
     required this.controller,
     required this.index,
     required this.child,
+    this.onDisposed,
   });
 
   /// Optional custom [GlobalKey] for this item.
@@ -59,6 +60,12 @@ class IndexedScrollTag extends StatefulWidget {
   /// The child widget that will be wrapped and registered.
   final Widget child;
 
+  /// Called once after this tag has unregistered its key and was disposed.
+  ///
+  /// Used internally by [IndexScrollListViewBuilder] to drop the row from its
+  /// cache when it leaves the viewport.
+  final VoidCallback? onDisposed;
+
   @override
   State<IndexedScrollTag> createState() => _IndexedScrollTagState();
 }
@@ -70,7 +77,10 @@ class IndexedScrollTag extends StatefulWidget {
 class _IndexedScrollTagState extends State<IndexedScrollTag> {
   /// The [GlobalKey] used to identify this widget for scrolling operations.
   /// Either provided via [widget.scrollKey] or automatically generated.
-  late final GlobalKey _key = widget.scrollKey ?? GlobalKey();
+  ///
+  /// Replaced when [widget.scrollKey] changes so the controller always holds
+  /// the key of the widget that is actually mounted.
+  late GlobalKey _key = widget.scrollKey ?? GlobalKey();
 
   @override
   void initState() {
@@ -83,13 +93,18 @@ class _IndexedScrollTagState extends State<IndexedScrollTag> {
   void didUpdateWidget(covariant IndexedScrollTag oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Handle controller changes - need to re-register with new controller
-    if (!identical(widget.controller, oldWidget.controller)) {
-      // Unregister from the old controller
+    // A new controller and/or a new scroll key both require a full
+    // unregister/re-register cycle.
+    final controllerChanged = !identical(
+      widget.controller,
+      oldWidget.controller,
+    );
+    final keyChanged = !identical(widget.scrollKey, oldWidget.scrollKey);
+    if (controllerChanged || keyChanged) {
       oldWidget.controller.unregisterKey(_key);
-      // Register with the new controller
+      _key = widget.scrollKey ?? GlobalKey();
       widget.controller.registerKey(index: widget.index, key: _key);
-      return; // Early return since we've handled the full re-registration
+      return;
     }
 
     // Handle index changes - update the registration with the same controller
@@ -107,6 +122,7 @@ class _IndexedScrollTagState extends State<IndexedScrollTag> {
     // Clean up by unregistering this key from the controller
     // This prevents memory leaks and keeps the controller's registry clean
     widget.controller.unregisterKey(_key);
+    widget.onDisposed?.call();
     super.dispose();
   }
 

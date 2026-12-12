@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:s_packages/post_frame/src/post_frame.dart';
@@ -34,22 +36,30 @@ class IndexedScrollController {
   /// All parameters are optional and have sensible defaults.
   ///
   /// * [scrollController]: The underlying scroll controller. If null, a new one is created.
-  /// * [duration]: Default animation duration when scrolling to an index (default: 400ms).
+  /// * [duration]: Default animation duration when scrolling to an index (default: 500ms).
   /// * [curve]: The animation curve to use for scrolling (default: [Curves.easeOut]).
   /// * [alignment]: The vertical/horizontal alignment of the target item (0.0 to 1.0).
   ///   - 0.0 aligns the item at the start (top/left)
   ///   - 0.5 centers the item
   ///   - 1.0 aligns the item at the end (bottom/right)
   ///   Default is 0.2 (20% from the start).
-  /// * [alignmentPolicy]: Determines how the scroll position is adjusted.
-  /// * [endOfFramePasses]: Number of frame passes to wait at end of scroll (default: 12).
-  /// * [maxFramePasses]: Maximum number of frames to wait before scrolling (default: 15).
+  /// * [alignmentPolicy]: Whether to scroll at all when the target is already
+  ///   visible.
+  ///   - [ScrollPositionAlignmentPolicy.explicit] always scrolls and aligns the
+  ///     item at [alignment].
+  ///   - [ScrollPositionAlignmentPolicy.keepVisibleAtStart] scrolls only when
+  ///     the item's leading edge is before the viewport start.
+  ///   - [ScrollPositionAlignmentPolicy.keepVisibleAtEnd] scrolls only when the
+  ///     item's trailing edge is past the viewport end.
+  ///   Default is [ScrollPositionAlignmentPolicy.explicit].
+  /// * [endOfFramePasses]: Number of frame passes to wait at end of scroll (default: 6).
+  /// * [maxFramePasses]: Maximum number of frames to wait before scrolling (default: 12).
   IndexedScrollController({
     ScrollController? scrollController,
     this.duration = const Duration(milliseconds: 500),
     this.curve = Curves.easeOut,
     this.alignment = 0.2,
-    this.alignmentPolicy = ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    this.alignmentPolicy = ScrollPositionAlignmentPolicy.explicit,
     this.endOfFramePasses = 6,
     this.maxFramePasses = 12,
   }) : _ownsScrollController = scrollController == null,
@@ -73,9 +83,17 @@ class IndexedScrollController {
   /// Default policy for aligning items in the viewport.
   final ScrollPositionAlignmentPolicy alignmentPolicy;
 
-  /// Registry of [GlobalKey]s for each indexed item.
-  /// Sparse list where null entries indicate unregistered indices.
-  final List<GlobalKey?> _registeredKeys = <GlobalKey?>[];
+  /// Registry of [GlobalKey]s for the currently built items, keyed by index.
+  ///
+  /// Only built items are registered, so the registry follows the viewport
+  /// rather than the list length — scrolling to index 100000 costs the same
+  /// memory as scrolling to index 10.
+  final SplayTreeMap<int, GlobalKey> _registeredKeys =
+      SplayTreeMap<int, GlobalKey>();
+
+  /// Reverse lookup of [_registeredKeys], making unregistration O(1) instead
+  /// of a scan over every built index.
+  final Map<GlobalKey, int> _keyIndices = HashMap<GlobalKey, int>.identity();
 
   /// Number of frame passes to wait at the end of a scroll operation.
   final int endOfFramePasses;
@@ -91,6 +109,9 @@ class IndexedScrollController {
   /// Incremented each time a new scroll operation is requested, allowing
   /// in-progress operations to detect if they've been superseded.
   int _scrollOperationVersion = 0;
+
+  /// Whether [dispose] has run; in-flight and late calls become no-ops.
+  bool _isDisposed = false;
 
   Object? _indexMappingOwner;
   ({int index, int itemCount})? Function(int index)? _indexMapping;
@@ -134,18 +155,28 @@ class IndexedScrollController {
   /// * [key]: The [GlobalKey] associated with the item.
   ///
   /// If [index] is negative, the registration is silently ignored.
-  /// The internal registry automatically expands to accommodate new indices.
   void registerKey({required int index, required GlobalKey key}) {
-    // Ignore negative indices
-    if (index < 0) {
+    if (index < 0 || _isDisposed) {
       return;
     }
 
-    // Expand the registry if necessary to accommodate this index
-    if (_registeredKeys.length <= index) {
-      _registeredKeys.length = index + 1;
+    // The key may still be registered at another index (a tag rebuilt with a
+    // new index without going through [updateKeyIndex]).
+    final previousIndex = _keyIndices[key];
+    if (previousIndex != null &&
+        previousIndex != index &&
+        identical(_registeredKeys[previousIndex], key)) {
+      _registeredKeys.remove(previousIndex);
     }
+
+    // Whoever held this slot before is no longer reachable by index.
+    final replaced = _registeredKeys[index];
+    if (replaced != null && !identical(replaced, key)) {
+      _keyIndices.remove(replaced);
+    }
+
     _registeredKeys[index] = key;
+    _keyIndices[key] = index;
   }
 
   /// Updates a key's registration from an old index to a new index.
@@ -164,12 +195,12 @@ class IndexedScrollController {
     required int newIndex,
     required GlobalKey key,
   }) {
-    // Remove the old registration if it exists and matches
-    if (oldIndex != null &&
-        oldIndex >= 0 &&
-        oldIndex < _registeredKeys.length &&
-        _registeredKeys[oldIndex] == key) {
-      _registeredKeys[oldIndex] = null;
+    // Remove the old registration if it exists and still belongs to [key].
+    if (oldIndex != null && oldIndex >= 0) {
+      if (identical(_registeredKeys[oldIndex], key)) {
+        _registeredKeys.remove(oldIndex);
+      }
+      _keyIndices.remove(key);
     }
 
     // Register at the new index
@@ -186,26 +217,27 @@ class IndexedScrollController {
   ///
   /// If the key is not found, this method has no effect.
   void unregisterKey(GlobalKey key) {
-    final index = _registeredKeys.indexOf(key);
-    if (index != -1) {
-      _registeredKeys[index] = null;
-      // Clean up trailing nulls to prevent unbounded growth
-      _trimTrailingNulls();
+    final index = _keyIndices.remove(key);
+    if (index == null) {
+      return;
+    }
+    // A newer key may have taken this slot since; only clear our own.
+    if (identical(_registeredKeys[index], key)) {
+      _registeredKeys.remove(index);
     }
   }
 
   /// Internal method that performs the actual scroll operation.
   ///
-  /// This method resolves the target index, retrieves the associated widget's
-  /// context, and uses viewport offset calculations to scroll it into view.
+  /// Resolves the target index, brings the row into the built range when it is
+  /// still off-screen, then aligns it in the viewport.
   ///
   /// Special handling:
-  /// - Last item uses alignment of 1.0 (fully visible at end)
-  /// - Off-screen items are estimated and animated to, then fine-tuned
-  /// - Cancelled operations exit early to avoid unnecessary work
-  ///
-  /// Returns immediately if the index cannot be resolved or if the widget
-  /// context is not available (e.g., widget not yet built).
+  /// - The last built row is aligned with 1.0 so it stays fully visible at the
+  ///   end of the list.
+  /// - Off-screen items are reached with short estimate hops before the final
+  ///   animation, and never snap back to a stale index.
+  /// - Operations superseded by a newer request stop immediately.
   Future<void> _scrollToIndex(
     int index, {
     Duration? durationOverride,
@@ -215,145 +247,212 @@ class IndexedScrollController {
     required int? itemCount,
     required int operationVersion,
   }) async {
-    // Check if this operation has been superseded by a newer one
-    if (operationVersion != _scrollOperationVersion) {
-      return; // Cancelled by a newer scroll operation
+    if (_isCancelled(operationVersion)) {
+      return;
     }
 
-    // Resolve the requested index to the nearest available registered index
-    final safeIndex = _resolveIndex(index);
+    var safeIndex = _resolveIndex(index);
     if (safeIndex == null) {
       return; // No registered items available
     }
 
-    // Get the key and its current build context
-    final key = _registeredKeys[safeIndex];
-    final context = key?.currentContext;
-    if (context == null) {
-      return; // Widget not yet built or disposed
-    }
-
-    // If we're trying to scroll to an index that's not registered yet,
-    // and we know the item count, try to estimate the position and jump there first
-    // This helps build the off-screen items before we use ensureVisible
+    // The exact row is not built yet: hop towards its estimated offset so the
+    // list builds it, then align it precisely.
     if (index != safeIndex &&
         itemCount != null &&
         index < itemCount &&
         _scrollController.hasClients &&
         _scrollController.position.hasContentDimensions) {
-      // Check again if operation was cancelled
-      if (operationVersion != _scrollOperationVersion) {
-        return;
-      }
-
-      // Get current scroll metrics
-      final position = _scrollController.position;
-      final maxScrollExtent = position.maxScrollExtent;
-      final viewportDimension = position.viewportDimension;
-
-      // Decide an initial target offset to build the vicinity of the desired index.
-      // Use extremes for index 0 or last index to guarantee sufficient build.
-      double targetOffset;
-      if (index <= 0) {
-        targetOffset = 0.0;
-      } else if (index >= itemCount - 1) {
-        targetOffset = maxScrollExtent;
-      } else {
-        // Estimate based on uniform distribution of items
-        final estimatedOffset =
-            (index / itemCount) * (maxScrollExtent + viewportDimension);
-        targetOffset = estimatedOffset.clamp(0.0, maxScrollExtent);
-      }
-
-      // Animate to estimated position to trigger building of items around target
-      await _scrollController.animateTo(
-        targetOffset,
-        duration: durationOverride ?? duration,
-        curve: curveOverride ?? curve,
+      final reached = await _hopTowardsIndex(
+        index,
+        itemCount: itemCount,
+        currentIndex: safeIndex,
+        durationOverride: durationOverride,
+        curveOverride: curveOverride,
+        operationVersion: operationVersion,
       );
-
-      // Check again after animation if operation was cancelled
-      if (operationVersion != _scrollOperationVersion) {
+      if (_isCancelled(operationVersion)) {
         return;
       }
-
-      // Wait a frame for items to build after animation
-      await Future.delayed(const Duration(milliseconds: 16));
-
-      // Check again after delay if operation was cancelled
-      if (operationVersion != _scrollOperationVersion) {
+      // `null` means the hops found nothing closer: staying at the estimated
+      // offset is better than animating back to where we came from.
+      if (reached == null) {
         return;
       }
-
-      // Re-resolve the index now that more items should be built
-      final newSafeIndex = _resolveIndex(index);
-      if (newSafeIndex != null && newSafeIndex != safeIndex) {
-        final newKey = _registeredKeys[newSafeIndex];
-        final newContext = newKey?.currentContext;
-        if (newContext != null) {
-          // Check one more time before final scroll
-          if (operationVersion != _scrollOperationVersion) {
-            return;
-          }
-
-          // We found a closer or exact match, use it
-          final lastRegisteredIndex = _lastRegisteredIndex();
-          final isLastItem =
-              lastRegisteredIndex != null &&
-              newSafeIndex == lastRegisteredIndex;
-
-          // Compute the offset within the inner viewport and animate only this controller
-          // Check if the widget is still mounted before using context
-          if (!newContext.mounted) {
-            return;
-          }
-
-          final ro = newContext.findRenderObject();
-          final viewport = ro != null ? RenderAbstractViewport.of(ro) : null;
-          if (ro != null && viewport != null && _scrollController.hasClients) {
-            final position = _scrollController.position;
-            final align = (alignmentOverride ?? (isLastItem ? 1.0 : alignment))
-                .clamp(0.0, 1.0);
-            final target = viewport.getOffsetToReveal(ro, align).offset;
-            final clamped = target.clamp(0.0, position.maxScrollExtent);
-            await _scrollController.animateTo(
-              clamped,
-              duration: durationOverride ?? duration,
-              curve: curveOverride ?? curve,
-            );
-          }
-          return;
-        }
-      }
+      safeIndex = reached;
     }
 
-    // Determine if we're scrolling to the last item for special handling
-    final lastRegisteredIndex = _lastRegisteredIndex();
-    final isLastItem =
-        lastRegisteredIndex != null && safeIndex == lastRegisteredIndex;
+    await _revealRegisteredIndex(
+      safeIndex,
+      durationOverride: durationOverride,
+      curveOverride: curveOverride,
+      alignmentOverride: alignmentOverride,
+      alignmentPolicyOverride: alignmentPolicyOverride,
+      operationVersion: operationVersion,
+    );
+  }
 
-    // Compute the offset within the inner viewport and animate only this controller
-    // Check if the widget is still mounted before using context
-    if (!context.mounted) {
+  /// Whether [operationVersion] has been superseded by a newer request or the
+  /// controller has been disposed.
+  bool _isCancelled(int operationVersion) =>
+      _isDisposed || operationVersion != _scrollOperationVersion;
+
+  /// Duration of an intermediate estimate hop, capped so a far jump still feels
+  /// like one gesture instead of two full animations.
+  Duration _hopDuration(Duration? durationOverride) {
+    final total = durationOverride ?? duration;
+    return total < const Duration(milliseconds: 150)
+        ? total
+        : const Duration(milliseconds: 150);
+  }
+
+  /// Animates towards the estimated offset of [index] until the list builds a
+  /// row closer to it.
+  ///
+  /// Returns the best index found, or `null` when the hops produced nothing
+  /// better than [currentIndex] (the caller then keeps the estimated offset).
+  Future<int?> _hopTowardsIndex(
+    int index, {
+    required int itemCount,
+    required int currentIndex,
+    required int operationVersion,
+    Duration? durationOverride,
+    Curve? curveOverride,
+  }) async {
+    var resolved = currentIndex;
+
+    // Three hops are enough for a uniform list: the first lands near the target
+    // and the next ones only correct errors in the extent estimate.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (_isCancelled(operationVersion)) {
+        return resolved;
+      }
+
+      final position = _scrollController.position;
+      final targetOffset = _estimateOffset(index, itemCount, position);
+
+      // Re-estimating can land exactly where we already are; animating 0 px
+      // would still burn the whole duration.
+      if ((targetOffset - position.pixels).abs() > 0.5) {
+        await _scrollController.animateTo(
+          targetOffset,
+          duration: attempt == 0
+              ? _hopDuration(durationOverride)
+              : (durationOverride ?? duration),
+          curve: curveOverride ?? curve,
+        );
+        if (_isCancelled(operationVersion)) {
+          return resolved;
+        }
+      }
+
+      // Let the rows built by this scroll reach the tree before resolving.
+      await _waitForBuild();
+      if (_isCancelled(operationVersion)) {
+        return resolved;
+      }
+
+      final next = _resolveIndex(index);
+      if (next == null) {
+        return null;
+      }
+      if (next == index) {
+        return next;
+      }
+      if (next == resolved) {
+        break; // Hopping made no progress.
+      }
+      resolved = next;
+    }
+
+    return resolved == currentIndex ? null : resolved;
+  }
+
+  /// Waits for the frame started by a hop to finish building and laying out.
+  ///
+  /// The timer (rather than `SchedulerBinding.endOfFrame`) keeps the scroll
+  /// path drivable from widget tests: a future chained across frames from
+  /// inside a post-frame callback never completes under `WidgetTester.pump`.
+  Future<void> _waitForBuild() => Future<void>.delayed(Duration.zero);
+
+  /// Estimated scroll offset of [index], assuming roughly uniform row extents.
+  double _estimateOffset(int index, int itemCount, ScrollPosition position) {
+    if (index <= 0) {
+      return 0.0;
+    }
+    if (index >= itemCount - 1) {
+      return position.maxScrollExtent;
+    }
+    final estimated =
+        (index / itemCount) *
+        (position.maxScrollExtent + position.viewportDimension);
+    return estimated.clamp(0.0, position.maxScrollExtent);
+  }
+
+  /// Aligns the row registered at [safeIndex] in the viewport.
+  ///
+  /// The effective policy follows [ScrollPositionAlignmentPolicy] semantics:
+  /// [ScrollPositionAlignmentPolicy.explicit] aligns the row at the requested
+  /// alignment, while the `keepVisible` policies only scroll in the direction
+  /// needed to bring the corresponding edge back into view.
+  Future<void> _revealRegisteredIndex(
+    int safeIndex, {
+    Duration? durationOverride,
+    Curve? curveOverride,
+    double? alignmentOverride,
+    ScrollPositionAlignmentPolicy? alignmentPolicyOverride,
+    required int operationVersion,
+  }) async {
+    if (_isCancelled(operationVersion)) {
       return;
+    }
+
+    final context = _registeredKeys[safeIndex]?.currentContext;
+    if (context == null || !context.mounted || !_scrollController.hasClients) {
+      return; // Not built, already disposed, or list detached
     }
 
     final ro = context.findRenderObject();
     final viewport = ro != null ? RenderAbstractViewport.of(ro) : null;
-    if (ro != null && viewport != null && _scrollController.hasClients) {
-      final position = _scrollController.position;
-      final align = (alignmentOverride ?? (isLastItem ? 1.0 : alignment)).clamp(
-        0.0,
-        1.0,
-      );
-      final target = viewport.getOffsetToReveal(ro, align).offset;
-      final clamped = target.clamp(0.0, position.maxScrollExtent);
-      await _scrollController.animateTo(
-        clamped,
-        duration: durationOverride ?? duration,
-        curve: curveOverride ?? curve,
-      );
+    if (ro == null || viewport == null) {
+      return;
     }
+
+    final position = _scrollController.position;
+    final isLastItem = _lastRegisteredIndex() == safeIndex;
+    final align = (alignmentOverride ?? (isLastItem ? 1.0 : alignment)).clamp(
+      0.0,
+      1.0,
+    );
+
+    double target;
+    switch (alignmentPolicyOverride ?? alignmentPolicy) {
+      case ScrollPositionAlignmentPolicy.explicit:
+        target = viewport.getOffsetToReveal(ro, align).offset;
+      case ScrollPositionAlignmentPolicy.keepVisibleAtStart:
+        target = viewport.getOffsetToReveal(ro, 0.0).offset;
+        if (target > position.pixels) {
+          target = position.pixels; // Already at or past the start: stay put.
+        }
+      case ScrollPositionAlignmentPolicy.keepVisibleAtEnd:
+        target = viewport.getOffsetToReveal(ro, 1.0).offset;
+        if (target < position.pixels) {
+          target = position.pixels; // Already at or before the end: stay put.
+        }
+    }
+
+    final clamped = target.clamp(0.0, position.maxScrollExtent);
+    if ((clamped - position.pixels).abs() <= 0.5) {
+      // Already there: settle any in-flight scroll instead of animating 0 px.
+      position.jumpTo(clamped);
+      return;
+    }
+
+    await _scrollController.animateTo(
+      clamped,
+      duration: durationOverride ?? duration,
+      curve: curveOverride ?? curve,
+    );
   }
 
   /// Scrolls to the item at the given [index] with animation.
@@ -373,8 +472,8 @@ class IndexedScrollController {
   /// * [curveOverride]: Animation curve (overrides default if provided).
   /// * [alignmentOverride]: Viewport alignment (overrides default if provided).
   /// * [alignmentPolicyOverride]: Alignment policy (overrides default if provided).
-  /// * [maxFrameDelay]: Maximum frames to wait before scrolling (default: 15).
-  /// * [endOfFrameDelay]: Frames to wait at end of scroll (default: 12).
+  /// * [maxFrameDelay]: Maximum frames to wait before scrolling (default: 12).
+  /// * [endOfFrameDelay]: Frames to wait at end of scroll (default: 6).
   /// * [itemCount]: Total number of items in the list (used for estimation when scrolling to unbuilt items).
   ///
   /// Returns a [Future] that completes when the scroll animation finishes.
@@ -398,14 +497,24 @@ class IndexedScrollController {
     int? endOfFrameDelay,
     required int? itemCount,
   }) {
+    if (_isDisposed) {
+      return Future<void>.value();
+    }
+
+    // Resolve the mapping first: an index that maps to no list slot must not
+    // emit a scroll intent, otherwise listeners report a position that was
+    // never reached.
+    final mapping = _indexMapping;
+    final mapped = mapping?.call(index);
+    if (mapping != null && mapped == null) {
+      return Future<void>.value();
+    }
+
     // Emit programmatic scroll intent for listeners (e.g., widget callbacks)
     programmaticScrollIndex.value = index;
 
     // Increment the operation version to cancel any in-progress scroll operations
     final currentVersion = ++_scrollOperationVersion;
-    final mapping = _indexMapping;
-    final mapped = mapping?.call(index);
-    if (mapping != null && mapped == null) return Future<void>.value();
 
     return PostFrame.postFrame(
       scrollControllers: [_scrollController],
@@ -425,76 +534,36 @@ class IndexedScrollController {
 
   /// Resolves a desired index to the nearest registered index.
   ///
-  /// This method implements intelligent index resolution with fallback logic:
-  /// 1. Checks if the exact index exists (fast path)
-  /// 2. If not, collects all registered indices
-  /// 3. Clamps the desired index to the available range
-  /// 4. Searches outward (down then up) for the nearest registered index
+  /// 1. Exact index registered → returned as is (the fast path).
+  /// 2. Otherwise the desired index is clamped into the registered range and the
+  ///    nearest registered index at or below it is used, falling back to the one
+  ///    at or above it.
   ///
-  /// This ensures that scroll operations can always find a valid target, even if
-  /// not all items have been built yet (e.g., during initial render or dynamic lists).
+  /// The registry is a sorted map, so this is O(log n) and independent of how
+  /// far down the list the desired index is.
   ///
   /// Returns:
   /// * The resolved index if any registered indices exist
   /// * `null` if no indices are currently registered
   int? _resolveIndex(int desiredIndex) {
-    // Fast path: if the exact index is registered and in bounds, use it
-    if (desiredIndex >= 0 &&
-        desiredIndex < _registeredKeys.length &&
-        _registeredKeys[desiredIndex] != null) {
+    if (_registeredKeys.isEmpty) {
+      return null;
+    }
+    if (_registeredKeys.containsKey(desiredIndex)) {
       return desiredIndex;
     }
 
-    // Find min and max registered indices without allocating an intermediate list
-    int? min;
-    int? max;
-    for (var i = 0; i < _registeredKeys.length; i++) {
-      if (_registeredKeys[i] != null) {
-        min ??= i;
-        max = i;
-      }
+    final first = _registeredKeys.firstKey()!;
+    final last = _registeredKeys.lastKey()!;
+    if (desiredIndex <= first) {
+      return first;
+    }
+    if (desiredIndex >= last) {
+      return last;
     }
 
-    // No registered items available
-    if (min == null || max == null) {
-      return null;
-    }
-
-    // Clamp the desired index to the available range
-    final clamped = desiredIndex.clamp(min, max);
-
-    // Double-check if the clamped index is registered (already checked above for desiredIndex)
-    if (_registeredKeys[clamped] != null) {
-      return clamped;
-    }
-
-    // Search downward for the nearest registered index
-    for (var lower = clamped - 1; lower >= min; lower--) {
-      if (_registeredKeys[lower] != null) {
-        return lower;
-      }
-    }
-
-    // Search upward for the nearest registered index
-    for (var upper = clamped + 1; upper <= max; upper++) {
-      if (_registeredKeys[upper] != null) {
-        return upper;
-      }
-    }
-
-    // Theoretically unreachable since available is not empty
-    return null;
-  }
-
-  /// Removes trailing null entries from the registered keys list.
-  ///
-  /// This optimization prevents the internal list from growing unbounded when
-  /// items at the end are removed. It's called after unregistering keys to
-  /// maintain a compact memory footprint.
-  void _trimTrailingNulls() {
-    while (_registeredKeys.isNotEmpty && _registeredKeys.last == null) {
-      _registeredKeys.removeLast();
-    }
+    return _registeredKeys.lastKeyBefore(desiredIndex) ??
+        _registeredKeys.firstKeyAfter(desiredIndex);
   }
 
   /// Finds the highest index with a registered key.
@@ -505,14 +574,8 @@ class IndexedScrollController {
   /// Returns:
   /// * The highest registered index
   /// * `null` if no keys are registered
-  int? _lastRegisteredIndex() {
-    for (var i = _registeredKeys.length - 1; i >= 0; i--) {
-      if (_registeredKeys[i] != null) {
-        return i;
-      }
-    }
-    return null;
-  }
+  int? _lastRegisteredIndex() =>
+      _registeredKeys.isEmpty ? null : _registeredKeys.lastKey();
 
   /// Disposes of the underlying scroll controller if it was created by this instance.
   ///
@@ -521,6 +584,9 @@ class IndexedScrollController {
   /// [ScrollController]. If you provided your own [ScrollController], you are
   /// responsible for disposing it.
   void dispose() {
+    _isDisposed = true;
+    // Supersede any in-flight scroll operation.
+    _scrollOperationVersion++;
     programmaticScrollIndex.dispose();
     if (_ownsScrollController) {
       _scrollController.dispose();
